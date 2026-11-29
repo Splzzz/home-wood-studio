@@ -1,0 +1,321 @@
+import {buildScene, cameraAxes, clamp, dot, transformPoint} from './viewport-mesh.js';
+import {findMaterial, makeRaster} from './viewport-raster.js';
+import {openHingedBox} from '../geometry/engine.js';
+
+const rad=Math.PI/180;
+const views={iso:[29*rad,32*rad],front:[0,0],top:[0,Math.PI/2],right:[Math.PI/2,0],
+  back:[Math.PI,0],left:[-Math.PI/2,0],bottom:[0,-Math.PI/2]};
+const zero=[0,0,0];
+const corners=box=>Array.from({length:8},(_,mask)=>box.min.map((v,k)=>mask&(1<<k)?box.max[k]:v));
+
+function fitScale(scene,width,height) {
+  const axes=cameraAxes(...views.iso), points=corners(scene.box);
+  const range=axis=>{
+    const values=points.map(p=>dot(p,axis));
+    return Math.max(...values)-Math.min(...values);
+  };
+  return Math.min(width*.78/Math.max(1,range(axes.right)),height*.67/Math.max(1,range(axes.down)));
+}
+
+function explodedScale(scene,camera,width,height) {
+  let reachX=1, reachY=1;
+  const projection={...camera,scale:1,cx:0,cy:0};
+  for (const part of scene.parts) {
+    for (const point of corners(part.box)) {
+      const [x,y]=transformPoint(point,part.explosion,projection);
+      reachX=Math.max(reachX,Math.abs(x));
+      reachY=Math.max(reachY,Math.abs(y));
+    }
+  }
+  return Math.min(width*.43/reachX,height*.42/reachY);
+}
+
+function groundShadow(ctx,scene,camera,spread,dpr) {
+  if (camera.eye[2]<.05) return;
+  const [x,y,z]=scene.box.min, [X,Y]=scene.box.max;
+  const points=[[x,y,z],[X,y,z],[X,Y,z],[x,Y,z]];
+  ctx.save();
+  for (const [dx,dy,blur,alpha] of [[6,5,9,.18],[1,1,2.8,.18]]) {
+    ctx.fillStyle='rgba(86,69,43,'+alpha*(1-spread*.65)+')';
+    ctx.filter='blur('+clamp(blur*camera.scale,1*dpr,28*dpr)+'px)';
+    ctx.beginPath();
+    points.forEach((p,i)=>{
+      const q=transformPoint(p,[dx,dy,-.05],camera);
+      if (i) ctx.lineTo(q[0],q[1]); else ctx.moveTo(q[0],q[1]);
+    });
+    ctx.closePath();ctx.fill();
+  }
+  ctx.restore();
+}
+
+function dimension(ctx,a,b,offset,label,dpr) {
+  const dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);
+  if (length<45*dpr) return;
+  const ux=dx/length,uy=dy/length,nx=-uy,ny=ux;
+  const span=offset*dpr, sign=Math.sign(offset);
+  ctx.save();ctx.lineWidth=.85*dpr;
+  ctx.strokeStyle='#668979';ctx.fillStyle='#416553';
+  ctx.beginPath();
+  for (const p of [a,b]) {
+    ctx.moveTo(p[0]+nx*sign*3*dpr,p[1]+ny*sign*3*dpr);
+    ctx.lineTo(p[0]+nx*(span+4*dpr*sign),p[1]+ny*(span+4*dpr*sign));
+  }
+  ctx.moveTo(a[0]+nx*span,a[1]+ny*span);ctx.lineTo(b[0]+nx*span,b[1]+ny*span);ctx.stroke();
+  for (const [p,dir] of [[a,1],[b,-1]]) {
+    const x=p[0]+nx*span,y=p[1]+ny*span;
+    ctx.beginPath();ctx.moveTo(x,y);
+    ctx.lineTo(x+ux*dir*5*dpr+nx*1.6*dpr,y+uy*dir*5*dpr+ny*1.6*dpr);
+    ctx.lineTo(x+ux*dir*5*dpr-nx*1.6*dpr,y+uy*dir*5*dpr-ny*1.6*dpr);
+    ctx.closePath();ctx.fill();
+  }
+  ctx.translate((a[0]+b[0])/2+nx*(span+sign*10*dpr),(a[1]+b[1])/2+ny*(span+sign*10*dpr));
+  let angle=Math.atan2(dy,dx);
+  if (angle>Math.PI/2 || angle< -Math.PI/2) angle+=Math.PI;
+  ctx.rotate(angle);ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.font='500 '+(Math.max(10,Math.min(12,length/dpr/12))*dpr)+'px "IBM Plex Mono", Consolas, monospace';
+  ctx.fillText(label,0,0);ctx.restore();
+}
+
+function drawDimensions(ctx,scene,camera,dpr,box=scene.box) {
+  const {min,max}=box, [x,y,z]=min, [X,Y,Z]=max;
+  const p=(u,v,w)=>transformPoint([u,v,w],zero,camera);
+  const format=n=>Number(n.toFixed(2)).toLocaleString('ru-RU')+' мм';
+  const sideX=camera.eye[0]>0?X:x, sideY=camera.eye[1]>0?Y:y;
+  const corner=p(sideX,sideY,z);
+  const projectedCenter=transformPoint(scene.center,zero,camera);
+  const dim=(a,b,label,space)=>{
+    const midpoint=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+    const side=-(b[1]-a[1])*(midpoint[0]-projectedCenter[0])+(b[0]-a[0])*(midpoint[1]-projectedCenter[1]);
+    dimension(ctx,a,b,space*(side<0?-1:1),label,dpr);
+  };
+  dim(corner,p(sideX===X?x:X,sideY,z),format(X-x),18);
+  dim(corner,p(sideX,sideY===Y?y:Y,z),format(Y-y),18);
+  dim(p(sideX===X?x:X,sideY,z),p(sideX===X?x:X,sideY,Z),format(Z-z),15);
+}
+
+/** A still image shares the interactive viewer's geometry, surfaces and lens.
+ * Logical dimensions come from the canvas attributes (135 × 75 by default). */
+export function renderThumbnail(canvas,model,material='birch') {
+  const scene=buildScene(openHingedBox(model));
+  const ctx=canvas.getContext('2d');
+  const logicalWidth=Number(canvas.getAttribute('width')) || 135;
+  const logicalHeight=Number(canvas.getAttribute('height')) || 75;
+  canvas.width=logicalWidth;canvas.height=logicalHeight;
+  ctx.clearRect(0,0,logicalWidth,logicalHeight);
+  if (!scene) return;
+  const dpr=2,width=logicalWidth*dpr,height=logicalHeight*dpr;
+  const axes=cameraAxes(...views.iso);
+  const camera={...axes,center:scene.center,perspective:false,
+    scale:fitScale(scene,width,height)*1.13,cx:width/2,cy:height*.47};
+  const raster=makeRaster(canvas.ownerDocument);
+  const frame=raster.render(scene,camera,{width,height,dpr,material:findMaterial(material),spread:0,
+    selected:null,hidden:new Set(),style:'solid',lighting:1});
+  ctx.save();ctx.scale(1/dpr,1/dpr);
+  groundShadow(ctx,scene,camera,0,dpr);
+  ctx.drawImage(frame.canvas,0,0);ctx.restore();
+  raster.clear();
+}
+
+/** Mount a dependency-free, depth-buffered viewer of the kernel's extruded contours. */
+export function createViewport(container,{onSelect,onZoom,onCameraChange,onSpread}={}) {
+  const document=container.ownerDocument, win=document.defaultView;
+  const canvas=document.createElement('canvas'), ctx=canvas.getContext('2d');
+  canvas.style.cssText='display:block;width:100%;height:100%;touch-action:none;outline-offset:-3px;cursor:grab';
+  canvas.tabIndex=0;canvas.setAttribute('role','group');
+  canvas.setAttribute('aria-label','3D-модель изделия. Стрелки вращают модель, плюс и минус меняют масштаб. Home возвращает исходный вид.');
+  container.append(canvas);
+  const raster=makeRaster(document), events=new win.AbortController();
+  let scene=null, model=null, frame=null, scheduled=0, disposed=false;
+  const state={yaw:views.iso[0],elevation:views.iso[1],zoom:1,panX:0,panY:0,view:'iso',mode:'orbit',
+    material:'birch',spread:0,projection:'perspective',style:'solid',hidden:new Set(),selected:null,
+    dimensions:false,lighting:1,background:'',showShadow:true};
+  const pointers=new Map();
+  let gesture=null, dragged=false, spreadAnimation=null;
+  const reducedMotion=win.matchMedia('(prefers-reduced-motion: reduce)');
+
+  function drawNow(time=win.performance.now()) {
+    if (scheduled) win.cancelAnimationFrame(scheduled);
+    scheduled=0;
+    if (disposed) return;
+    const box=canvas.getBoundingClientRect();
+    if (box.width<1 || box.height<1) return;
+    const dpr=Math.min(1.6,Math.max(1.25,win.devicePixelRatio || 1),Math.sqrt(1600000/(box.width*box.height)));
+    const width=Math.max(1,Math.round(box.width*dpr)),height=Math.max(1,Math.round(box.height*dpr));
+    if (canvas.width!==width || canvas.height!==height) {canvas.width=width;canvas.height=height;}
+    ctx.clearRect(0,0,width,height);
+    if (state.background) {ctx.fillStyle=state.background;ctx.fillRect(0,0,width,height);}
+    if (!scene) {frame=null;return;}
+    if (spreadAnimation) {
+      const {from,to,start}=spreadAnimation;
+      const progress=reducedMotion.matches?1:clamp((time-start)/320,0,1);
+      state.spread=progress===1?to:from+(to-from)*progress*progress*(3-2*progress);
+      if (progress===1) spreadAnimation=null;
+      else redraw();
+      onSpread?.(state.spread);
+    }
+    frame=paintModel(ctx,width,height,dpr,state.spread);
+  }
+  function paintModel(context,width,height,dpr,spread,assembled=false) {
+    const axes=cameraAxes(state.yaw,state.elevation),center=scene.center;
+    const distance=scene.radius*5.5;
+    const camera={...axes,center,distance,position:center.map((n,i)=>n+axes.eye[i]*distance),perspective:state.projection==='perspective',
+      scale:fitScale(scene,width,height),cx:width*.5+state.panX*dpr,cy:height*.475+state.panY*dpr};
+    // Reserve room for the full travel at every slider position.
+    if (!assembled) camera.scale=Math.min(camera.scale,explodedScale(scene,camera,width,height));
+    camera.scale*=state.zoom;
+    if (state.showShadow && state.style!=='wireframe' && !state.hidden.size) groundShadow(context,scene,camera,spread,dpr);
+    const rendered=raster.render(scene,camera,{...state,spread,width,height,dpr});
+    context.drawImage(rendered.canvas,0,0);
+    if (state.dimensions) {
+      const box=model.templateId==='hinged-box'
+        ? {min:zero,max:[model.params.width,model.params.depth,model.params.height]}
+        : scene.box;
+      drawDimensions(context,scene,camera,dpr,box);
+    }
+    return rendered;
+  }
+  function redraw() {
+    if (!disposed && !scheduled) scheduled=win.requestAnimationFrame(drawNow);
+  }
+  function signalView(view) {
+    if (view!==state.view) {state.view=view;onCameraChange?.(view);}
+  }
+  function orbit(dx,dy) {
+    state.yaw+=dx*.009;
+    state.elevation=clamp(state.elevation+dy*.009,-Math.PI/2,Math.PI/2);
+    signalView('custom');redraw();
+  }
+  function zoomBy(factor,anchor) {
+    if (!Number.isFinite(factor) || factor<=0) return;
+    const next=clamp(state.zoom*factor,.2,6);
+    if (next===state.zoom) return;
+    if (anchor) {
+      const ratio=next/state.zoom,box=canvas.getBoundingClientRect();
+      const x=anchor[0]-box.width*.5,y=anchor[1]-box.height*.475;
+      state.panX=x-(x-state.panX)*ratio;state.panY=y-(y-state.panY)*ratio;
+    }
+    state.zoom=next;onZoom?.(Math.round(next*100));redraw();
+  }
+  function setView(view) {
+    if (!Object.hasOwn(views,view)) return;
+    [state.yaw,state.elevation]=views[view];signalView(view);redraw();
+  }
+  function fit() {
+    state.panX=0;state.panY=0;state.zoom=1;onZoom?.(100);redraw();
+  }
+  function pick(x,y) {
+    if (!scene || !frame) return;
+    const box=canvas.getBoundingClientRect();
+    const px=Math.floor((x-box.left)*frame.width/box.width),py=Math.floor((y-box.top)*frame.height/box.height);
+    const n=px>=0&&py>=0&&px<frame.width&&py<frame.height ? frame.owner[py*frame.width+px] : 0;
+    state.selected=n ? scene.parts[n-1].id : null;
+    onSelect?.(state.selected);redraw();
+  }
+  const listen=(event,listener,options={})=>canvas.addEventListener(event,listener,{...options,signal:events.signal});
+  const coords=e=>[e.clientX,e.clientY];
+  const length=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  const middle=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];
+  listen('pointerdown',e=>{
+    if (e.button>2) return;
+    canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId,coords(e));
+    if (pointers.size===1) {
+      dragged=false;gesture={start:coords(e),last:coords(e),pan:e.shiftKey||e.button===1||e.button===2||state.mode==='pan'};
+    } else dragged=true;
+    canvas.style.cursor='grabbing';e.preventDefault();
+  });
+  listen('pointermove',e=>{
+    if (!pointers.has(e.pointerId) || !gesture) return;
+    const p=coords(e),old=[...pointers.values()];
+    pointers.set(e.pointerId,p);
+    const current=[...pointers.values()];
+    if (current.length===2) {
+      const a=middle(...old),b=middle(...current);
+      state.panX+=b[0]-a[0];state.panY+=b[1]-a[1];
+      const size=length(...old);
+      if (size>3) zoomBy(length(...current)/size);
+      redraw();return;
+    }
+    if (!dragged && length(gesture.start,p)<4) return;
+    dragged=true;
+    const dx=p[0]-gesture.last[0],dy=p[1]-gesture.last[1];
+    if (gesture.pan) {state.panX+=dx;state.panY+=dy;redraw();}
+    else orbit(dx,dy);
+    gesture.last=p;
+  });
+  const endPointer=(e,allowPick)=>{
+    if (!pointers.has(e.pointerId)) return;
+    if (allowPick && !dragged && !gesture.pan) pick(e.clientX,e.clientY);
+    pointers.delete(e.pointerId);
+    const remaining=[...pointers.values()];
+    if (remaining.length) {gesture.start=gesture.last=remaining[0];dragged=true;}
+    else {gesture=null;canvas.style.cursor=state.mode==='select'?'default':'grab';}
+  };
+  listen('pointerup',e=>endPointer(e,true));
+  listen('pointercancel',e=>endPointer(e,false));
+  listen('lostpointercapture',e=>endPointer(e,false));
+  listen('contextmenu',e=>e.preventDefault());
+  listen('wheel',e=>{
+    e.preventDefault();
+    const box=canvas.getBoundingClientRect();
+    const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?box.height:1);
+    zoomBy(Math.exp(-clamp(delta,-600,600)*.0015),[e.clientX-box.left,e.clientY-box.top]);
+  },{passive:false});
+  listen('keydown',e=>{
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const keys={ArrowLeft:()=>orbit(-12,0),ArrowRight:()=>orbit(12,0),ArrowUp:()=>orbit(0,8),ArrowDown:()=>orbit(0,-8),
+      '+':()=>zoomBy(1.2),'=':()=>zoomBy(1.2),'-':()=>zoomBy(1/1.2),Home:()=>{setView('iso');fit();},
+      Escape:()=>{state.selected=null;onSelect?.(null);redraw();}};
+    if (Object.hasOwn(keys,e.key)) {e.preventDefault();keys[e.key]();}
+  });
+  const observer=new win.ResizeObserver(redraw);observer.observe(container);
+  return {
+    setModel(value) {
+      if (value===model) return;
+      scene=buildScene(value,scene);model=value;
+      const ids=new Set(scene?.parts.map(part=>part.id));
+      state.hidden=new Set([...state.hidden].filter(id=>ids.has(id)));
+      if (!ids.has(state.selected)) state.selected=null;
+      redraw();
+    },
+    setSelected(id) {state.selected=id || null;redraw();},
+    setMaterial(value) {state.material=findMaterial(value);redraw();},
+    setExploded(value,{animate=false}={}) {
+      const t=Number(value);
+      if (!Number.isFinite(t)) return;
+      const to=clamp(t,0,1);
+      if (animate && !reducedMotion.matches && to!==state.spread) {
+        spreadAnimation={from:state.spread,to,start:win.performance.now()};
+      } else {
+        spreadAnimation=null;
+        state.spread=to;
+        onSpread?.(to);
+      }
+      redraw();
+    },
+    setMode(mode) {
+      if (!['orbit','pan','select'].includes(mode)) return;
+      state.mode=mode;canvas.style.cursor=mode==='select'?'default':'grab';
+    },
+    setDimensions(value) {state.dimensions=!!value;redraw();},
+    setHidden(ids) {state.hidden=new Set(ids || []);redraw();},
+    setRenderStyle(style) {if (['solid','transparent','wireframe'].includes(style)) {state.style=style;redraw();}},
+    setProjection(projection) {if (['orthographic','perspective'].includes(projection)) {state.projection=projection;redraw();}},
+    setLighting(value) {if (Number.isFinite(value)) {state.lighting=clamp(value,.3,1.6);redraw();}},
+    setBackground(color) {state.background=color || '';redraw();},
+    fit,setView,zoomBy,
+    exportImage({background='#f5f4ef',assembled=false}={}) {
+      drawNow();
+      const output=document.createElement('canvas');output.width=canvas.width;output.height=canvas.height;
+      const out=output.getContext('2d');if (background) {out.fillStyle=background;out.fillRect(0,0,output.width,output.height);}
+      if (assembled && scene) {
+        const dpr=canvas.width/canvas.getBoundingClientRect().width;
+        paintModel(out,output.width,output.height,dpr,0,true);
+        // The raster reuses its owner buffer, so restore the interactive frame.
+        drawNow();
+      } else out.drawImage(canvas,0,0);
+      return new Promise((resolve,reject)=>output.toBlob(blob=>blob?resolve(blob):reject(new Error('Не удалось создать PNG.')),'image/png'));
+    },
+    destroy(){disposed=true;observer.disconnect();events.abort();if(scheduled) win.cancelAnimationFrame(scheduled);raster.clear();canvas.remove();}
+  };
+}
