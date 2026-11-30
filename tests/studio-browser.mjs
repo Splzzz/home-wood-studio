@@ -1,4 +1,4 @@
-// node tests/studio-browser.mjs [--screenshots | --hinged-screenshots | --organizer-screenshots | --disassembly-screenshots] [--standalone]
+// node tests/studio-browser.mjs [--screenshots | --hinged-screenshots | --organizer-screenshots | --disassembly-screenshots | --mobile-disassembly-screenshots | --disassembly-floor-screenshots] [--standalone]
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {mkdir,mkdtemp,readFile,readdir,writeFile} from 'node:fs/promises';
@@ -17,6 +17,10 @@ const screenshots=fileURLToPath(new URL('../docs/screenshots/',import.meta.url))
 const capture=process.argv.includes('--screenshots');
 const captureHinged=capture||process.argv.includes('--hinged-screenshots');
 const captureDisassembly=process.argv.includes('--disassembly-screenshots');
+const captureDisassemblyTravel=process.argv.includes('--disassembly-travel-screenshot');
+const captureFloorDisassembly=process.argv.includes('--disassembly-floor-screenshots');
+const captureLocalDisassembly=process.argv.includes('--local-disassembly-screenshots');
+const captureMobileDisassembly=process.argv.includes('--mobile-disassembly-screenshots');
 const widthField='[data-field="width"]';
 const action=name=>'[data-action="'+name+'"]';
 const mode=name=>'[data-mode="'+name+'"]';
@@ -280,14 +284,14 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
     assert.equal(await value(slider),String(percent));
     assert.equal(await evaluate(q(slider)+'.getAttribute("aria-valuetext")'),percent+' %');
     assert.equal(await evaluate(q('#disassembly-value')+'.textContent'),percent+' %');
-    assert.equal(await evaluate(q(action('exploded'))+'.getAttribute("aria-pressed")'),String(percent>0));
+    assert.equal(await evaluate(q(action('exploded-flat'))+'.getAttribute("aria-pressed")'),String(percent>0));
   };
   const sliderPoint=ratio=>evaluate(`(()=>{
     const {x,y,width,height}=${q(slider)}.getBoundingClientRect();
     return {x:x+8+(width-16)*${ratio},y:y+height/2};
   })()`);
   const toggleDisassemblyTo=async percent=>{
-    await click(action('exploded'));
+    await click(action('exploded-flat'));
     await see(q(slider)+'.value === '+JSON.stringify(String(percent)));
     await checkDisassembly(percent);
   };
@@ -325,11 +329,15 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
   };
   const reload=async()=>{
     await saved();
+    const betaVisible=await evaluate('!'+q(action('exploded-flat'))+'.hidden');
     await evaluate('window.beforeStudioReload=true');
     await cdp('Page.reload');
     await see('!window.beforeStudioReload && '+q('#fields input'),'открытие сохранённого проекта');
+    if(betaVisible) await evaluate(q(action('exploded-flat'))+'.hidden=false');
   };
   await see(q('#templates .template-card.active'));
+  assert.equal(await evaluate(q('.template-shelf')+'.open'),false);
+  await click('#templates-toggle');
   if(process.argv.includes('--organizer-screenshots')){
     const sizing='#organizer-sizing', cellWidth='[data-field="cellWidth"]', cellDepth='[data-field="cellDepth"]';
     const thickness='[data-field="thickness"]', minus='[data-step="-1"]', plus='[data-step="1"]';
@@ -436,7 +444,114 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
   const catalogIds=await evaluate("Array.from(document.querySelectorAll('#templates [data-template]'), card => card.dataset.template)");
   assert.deepEqual(catalogIds,CATALOG_TEMPLATES.map(template=>template.id));
   assert.ok(!catalogIds.includes('drawer-cabinet'));
+  if(process.argv.includes('--disassembly-modes')){
+    const classic=action('exploded'),flat=action('exploded-flat');
+    const output=join('.tmp','disassembly-modes');
+    await mkdir(output,{recursive:true});
+    const assembled=await pixels();
+    assert.equal(await evaluate(q(flat)+'.hidden && '+q(flat)+'.getClientRects().length===0'),true);
+    await disassemble(50);
+    assert.equal(await evaluate(q(classic)+'.getAttribute("aria-pressed")'),'true');
+    await click(classic);
+    await see(q(slider)+'.value === "0"');
+    await click(classic);
+    await see(q(slider)+'.value === "100"');
+    assert.equal(await evaluate(q(classic)+'.getAttribute("aria-pressed")'), 'true');
+    assert.equal(await evaluate(q(flat)+'.getAttribute("aria-pressed")'), 'false');
+    const spread=await pixels();
+    assert.notDeepEqual(spread,assembled);
+    await screenshot(join(output,'classic.png'));
+    await disassemble(50);
+    assert.notDeepEqual(await pixels(),spread);
+    await evaluate(q(flat)+'.hidden=false');
+    await click(flat);
+    await see(q(slider)+'.value === "100"');
+    const laidOut=await pixels();
+    assert.notDeepEqual(laidOut,spread);
+    assert.notDeepEqual(laidOut,assembled);
+    await screenshot(join(output,'flat.png'));
+    await toggleDisassemblyTo(0);
+    assert.deepEqual(await pixels(),assembled);
+    await evaluate(q(flat)+'.hidden=true');
+    await resize(320,844,true);
+    await checkPageWidth(320);
+    assert.equal(await evaluate(q(flat)+'.getClientRects().length'),0);
+    await click(classic);
+    await see(q(slider)+'.value === "100"');
+    await frame();
+    await screenshot(join(output,'classic-320.png'),true);
+    await click(classic);
+    await see(q(slider)+'.value === "0"');
+    await click(mode('drawing'));
+    assert.ok(await evaluate(q(classic)+'.disabled && '+q(flat)+'.disabled'));
+    await resize(1440,960,false);
+    if(!await evaluate(q('.template-shelf')+'.open')) await click('#templates-toggle');
+    await click('#templates [data-template="sliding-lid-box"]');
+    await click(action('camera'));
+    await choose('#view-name','front');
+    await choose('#view-proj','orthographic');
+    await click(action('camera-apply'));
+    const closedBox=await pixels();
+    await click(classic);
+    await see(q(slider)+'.value === "100"');
+    assert.notDeepEqual(await pixels(),closedBox);
+    await screenshot(join(output,'sliding-box-classic-front.png'));
+    await click(classic);
+    await see(q(slider)+'.value === "0"');
+    assert.deepEqual(await pixels(),closedBox);
+    assert.deepEqual(errors,[]);
+    console.log('Проверены скрытие беты, классический ползунок, тестовое включение беты и экран 320 px.');
+    return;
+  }
+  await evaluate(q(action('exploded-flat'))+'.hidden=false');
+  if(captureFloorDisassembly){
+    if(!await evaluate(q('.template-shelf')+'.open')) await click('#templates-toggle');
+    await click('#templates [data-template="organizer"]');
+    await see('!'+q('#toast')+'.textContent');
+    await checkDisassemblyEndpoints('Раскрытие органайзера на уровне основания');
+    for(const percent of [0,20,40,60,80,100]){
+      await disassemble(percent);
+      await checkDisassembly(percent);
+      await screenshot(join(screenshots,'disassembly-floor-'+percent+'.png'));
+    }
+    await toggleDisassemblyTo(0);
+    for(const width of [390,320]){
+      await resize(width,844,true);
+      await checkPageWidth(width);
+      await checkDisassemblyEndpoints('Раскрытие органайзера при '+width+' px');
+    }
+    assert.deepEqual(errors,[]);
+    console.log('Раскрытие и обратная сборка проверены на настольном экране и на 390 и 320 px.');
+    return;
+  }
+  if(captureLocalDisassembly){
+    const output=join('.tmp','local-disassembly');
+    await mkdir(output,{recursive:true});
+    for(const {id} of CATALOG_TEMPLATES){
+      if(!await evaluate(q('.template-shelf')+'.open')) await click('#templates-toggle');
+      await click('#templates [data-template="'+id+'"]');
+      const view=await evaluate(q('#camera-name')+'.textContent');
+      await checkDisassemblyEndpoints(id);
+      for(const percent of [60,100]){
+        await disassemble(percent);
+        await checkDisassembly(percent);
+        assert.equal(await evaluate(q('#camera-name')+'.textContent'),view);
+        await frame();
+        await screenshot(join(output,id+'-'+percent+'.png'));
+      }
+      await toggleDisassemblyTo(0);
+    }
+    await resize(390,844,true);
+    await checkPageWidth(390);
+    await disassemble(100);
+    await frame();
+    await screenshot(join(output,'mobile-390.png'),true);
+    assert.deepEqual(errors,[]);
+    console.log('Локальная разборка и обратная сборка: '+CATALOG_TEMPLATES.length+' шаблонов.');
+    return;
+  }
   for(const t of [...CATALOG_TEMPLATES.slice(1),CATALOG_TEMPLATES[0]]){
+    if(!await evaluate(q('.template-shelf')+'.open')) await click('#templates-toggle');
     await click('#templates [data-template="'+t.id+'"]');
     await checkText('#project-name',t.name);
     assert.equal(await value(widthField),String(t.defaults.width));
@@ -472,7 +587,7 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
         });
         observer.observe(label,{childList:true});
       })()`);
-      await click(action('exploded'));
+      await click(action('exploded-flat'));
       await see(q(slider)+'.value === "37"');
       await evaluate('new Promise(resolve=>setTimeout(resolve,350))');
       await checkDisassembly(37);
@@ -506,6 +621,10 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
         assert.notDeepEqual(await pixels(),original);
         await see(q('#tree [data-part="lid"][aria-pressed="true"]'));
         await disassemble(100);
+        assert.notDeepEqual(await pixels(),original);
+        if(captureDisassembly && cycle===0){
+          await screenshot(join(screenshots,'disassembly-flat-desktop.png'));
+        }
         await toggleDisassemblyTo(0);
         assert.deepEqual(await pixels(),original);
       }
@@ -524,6 +643,11 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
       await click(action('dimensions'));
     }
     if(t.id==='organizer'){
+      if(captureDisassemblyTravel){
+        await disassemble(45);
+        await screenshot(join(screenshots,'disassembly-travel-organizer.png'));
+        await disassemble(0);
+      }
       const divider='#tree [data-part="divider-1"]';
       const readCanvas=`(()=>{
         const c=${q('#viewport canvas')};
@@ -601,7 +725,11 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
       'lidded-box':['172 × 112 × 77 мм','1,48 л'],
       'hinged-box':['172 × 112 × 47,2 мм','0,91 л'],
       'sliding-lid-box':['172 × 112 × 48,6 мм','0,94 л'],
-      'organizer':['74,67 мм','152 мм'],
+      'organizer':['74,67 мм','152 мм','74,67 × 152 × 86 мм','2,93 л'],
+      'tray':['292 × 192 × 61 мм','3,42 л'],
+      'pencil-cup':['77 × 77 × 93 мм','0,55 л'],
+      'phone-stand':['—','—'],
+      'display-shelf':['—','—'],
     }[t.id];
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#fields > section'))
       .filter(section=>['Внутри корпуса','Ячейки'].includes(section.querySelector('.section-title > span')?.textContent))
@@ -833,11 +961,7 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
   await choose('#view-name','front');
   await click(action('camera-apply'));
   await checkText('#camera-name','Проекция');
-  const birch=await pixels();
-  await click('#fields '+action('materials'));
-  await click('[data-material="oak"]');
-  await checkText('#fields .material-select','Дуб');
-  assert.notDeepEqual(await pixels(),birch);
+  assert.equal(await evaluate("document.querySelectorAll('[data-action=materials], [data-material]').length"),0);
   await click('#tree [data-part="bottom"]');
   await click(mode('layout'));
   await checkText('#drawing','600 × 400 мм');
@@ -865,7 +989,7 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
   const project=JSON.parse(await readFile(jsonPath,'utf8'));
   assert.deepEqual(project.model,model);
   assert.deepEqual(project.sheet,sheet);
-  assert.equal(project.material,'oak');
+  assert.equal(project.material,'birch');
   const png=await download('png');
   const files={svg:svgPath,dxf:dxfPath,png};
   await checkArchive(await download('zip',null,'сохраните ставки'),project,files,layout,1,evaluate);
@@ -883,7 +1007,9 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
   await checkArchive(await download('zip',null,'costing.txt'),project,files,layout,1,evaluate,totals);
   console.log('ZIP без ставок и ZIP с сохранённым расчётом 600 ₽ + 40 ₽ = 640 ₽ проверены.');
 
-  await importFile(jsonPath);
+  const legacyJsonPath=join(downloads,'legacy-material.hws.json');
+  await writeFile(legacyJsonPath,JSON.stringify({...project,material:'oak'}));
+  await importFile(legacyJsonPath);
   await click('.main-nav '+action('projects'));
   await see(q('#modal[open] [data-open-project]'),'библиотека после импорта');
   const ids=await evaluate("Array.from(document.querySelectorAll('#modal[open] [data-open-project]'),b=>b.dataset.openProject)");
@@ -1023,7 +1149,7 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
   await click(action('menu'));
   await click(action('cost'));
   await checkText('#dialog-title','Себестоимость партии');
-  await checkText('#dialog-body .dialog-description','Дуб');
+  await checkText('#dialog-body .dialog-description','Берёзовая фанера');
   assert.equal(await value('input[name="quantity"]'),'2');
   assert.equal(await value('input[name="sheetPrice"]'),'100');
   assert.equal(await value('input[name="labor"]'),'20');
@@ -1084,9 +1210,39 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
   assert.notDeepEqual(await pixels(),beforeTouch);
   await cdp('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   await checkDisassembly(touched);
-  await click(action('exploded'));
+  await click(action('exploded-flat'));
   await checkDisassembly(0);
   assert.deepEqual(await pixels(),beforeTouch);
+  await click(action('menu'));
+  await click('.main-nav '+action('catalog'));
+  await click('#modal [data-template="display-shelf"]');
+  for(const width of [320,390]){
+    await resize(width,width===320?640:844,true);
+    await checkPageWidth(width);
+    for(const percent of [0,100]){
+      await disassemble(percent);
+      await checkDisassembly(percent);
+      const layout=await evaluate(`(()=>{
+        const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+        const panel=rect('#disassembly-controls');
+        const range=document.createRange();
+        range.selectNodeContents(document.querySelector('#disassembly-value'));
+        return {
+          lines:range.getClientRects().length,
+          width:panel.width,
+          gap:rect('.toolstrip').top-panel.bottom,
+          axisGap:rect('#orientation').left-panel.right
+        };
+      })()`);
+      assert.equal(layout.lines,1);
+      assert.ok(layout.width<=120 && layout.gap>=6 && layout.axisGap>=6,JSON.stringify(layout));
+      if(captureMobileDisassembly && percent===100){
+        await see('!'+q('#toast')+'.textContent','закрытие уведомления');
+        await evaluate('window.scrollTo(0,0)');
+        await screenshot(join(screenshots,'disassembly-flat-mobile-'+width+'.png'));
+      }
+    }
+  }
   assert.deepEqual(errors,[]);
   console.log('Экраны 390 и 320 px, калькуляция и печать PDF из студии проверены.');
 });

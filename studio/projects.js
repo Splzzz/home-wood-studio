@@ -1,5 +1,5 @@
 import {ENGINE_VERSION, HINGED_BOX_ENGINE_VERSIONS, SLOTTED_LID_ENGINE_VERSION, SUPPORTED_ENGINE_VERSIONS, VARIABLE_SHELF_ENGINE_VERSION, SHELF_SPACING_ENGINE_VERSION, PROJECT_VERSION, TEMPLATES, generateProject, validateGeometry, validateParams} from '../geometry/engine.js';
-import {buildPanelModel,PANEL_VERSION} from '../geometry/panels.js';
+import {buildPanelModel,PANEL_VERSIONS} from '../geometry/panels.js';
 
 const DATABASE = 'home-wood-studio';
 const STORE = 'projects';
@@ -112,7 +112,7 @@ function sameSnapshot(value,expected) {
 }
 
 function inspectProject(project) {
-  check(record(project, ['format','formatVersion','id','name','revision','createdAt','updatedAt','material','model','draft','sheet','sizingMode']));
+  check(record(project, ['format','formatVersion','id','name','revision','createdAt','updatedAt','material','model','draft','sheet','sizingMode','kerf','panelThickness']));
   check(project.format === FORMAT, 'Выберите JSON-файл проекта Home Wood Studio.');
   const free=project.formatVersion===2 && project.model?.templateId==='free';
   if (project.formatVersion !== 1 && !free) throw failure('VERSION', 'Эта версия формата проекта пока не поддерживается.');
@@ -128,21 +128,29 @@ function inspectProject(project) {
       && between(sheet.margin,0,2000) && between(sheet.gap,0,2000) && Number.isInteger(sheet.quantity)
       && between(sheet.quantity,1,100), 'Проверьте размеры листа, отступы и количество изделий.');
   }
+  if (Object.hasOwn(project,'kerf')) {
+    check(Number.isFinite(project.kerf) && project.kerf>=0, 'Введите неотрицательную ширину реза в миллиметрах.');
+  }
+  if (Object.hasOwn(project,'panelThickness')) {
+    const value=project.panelThickness;
+    check(free && (value===null || (Number.isFinite(value) && value>=1 && value<=25)),
+      'Введите толщину листа от 1 до 25 мм.');
+  }
   const organizer = project.model?.templateId==='organizer';
   if (Object.hasOwn(project,'sizingMode')) {
     check(organizer && ['outer','cell'].includes(project.sizingMode), 'Режим размеров изделия не распознан.');
   }
   if (project.draft !== null) {
-    const draftKeys = project.sizingMode==='cell'
+    const draftKeys = free ? ['panelThickness'] : project.sizingMode==='cell'
       ? ['cellWidth','cellDepth','height','thickness','dividers'] : PARAMS;
-    check(record(project.draft, draftKeys) && Object.values(project.draft).every(value =>
+    check(record(project.draft, [...draftKeys,'kerf']) && Object.values(project.draft).every(value =>
       typeof value === 'string' && value.length <= 48 && !CONTROLS.test(value)), 'Черновик параметров повреждён.');
   }
   if (free) {
     const model=project.model;
-    if (model.engineVersion!==PANEL_VERSION || model.projectVersion!==2) throw failure('VERSION','Версия генератора панелей не поддерживается.');
-    check(project.draft===null && Object.hasOwn(model,'source'));
-    const expected=buildPanelModel(model.source);
+    if (!PANEL_VERSIONS.includes(model.engineVersion) || model.projectVersion!==2) throw failure('VERSION','Версия генератора панелей не поддерживается.');
+    check(Object.hasOwn(model,'source'));
+    const expected=buildPanelModel(model.source,model.engineVersion);
     check(sameSnapshot(model,expected),'Снимок деталей расходится с описанием панелей.');
   } else inspectModel(project.model);
   return project;

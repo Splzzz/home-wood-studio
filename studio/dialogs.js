@@ -2,11 +2,11 @@ import {createProject,duplicateProject,importProjectFile,projectFilename,seriali
 import {validateGeometry,validateLayout} from '../geometry/engine.js';
 import {exportSVG,exportDXF,exportPartSVG,exportPartDXF,exportCSV,exportAssembly,hasAssemblyDiagram} from '../geometry/export.js';
 import {icon} from './icons.js';
-import {$,escapeHTML as esc,CATALOG_TEMPLATES,number,materials,option,templateCards,detailLine} from './panels.js';
+import {$,escapeHTML as esc,CATALOG_TEMPLATES,number,kerfNumber,materials,option,templateCards,detailLine} from './panels.js';
 import {zipFiles} from './archive.js';
 import {readCostRates} from './cost-rates.js';
 import {exportCostReport} from './cost.js';
-import {showPanelEditor} from './panel-editor.js';
+import {showJointEditor,showLidEditor,showPanelEditor} from './panel-editor.js';
 
 const formatLabels={zip:'Комплект проекта · ZIP',svg:'Чертёж · SVG',dxf:'Контуры · DXF',csv:'Спецификация · CSV',json:'Исходный проект · JSON',png:'Изображение сборки · PNG'};
 const views={iso:'Изометрия',front:'Спереди',top:'Сверху',right:'Справа',left:'Слева',back:'Сзади',bottom:'Снизу'};
@@ -34,8 +34,9 @@ function archiveCalculation(project,layout){
 export function installDialogs(ctx){
   const dialog=$('#modal'), title=$('#dialog-title'), body=$('#dialog-body');
   const close=()=>dialog.close();
-  let stage='', format='zip';
+  let stage='', format='zip', dispose;
   function open(key,heading,html,wide=false){
+    dispose?.();dispose=null;
     stage=key;title.textContent=heading;dialog.classList.toggle('wide',wide);body.innerHTML=html;
     if(!dialog.open) dialog.showModal();
   }
@@ -52,9 +53,6 @@ export function installDialogs(ctx){
       (ctx.store.warning?'<p class="note">'+esc(ctx.store.warning)+'</p>':'')+list.map(p=>option('data-open-project="'+esc(p.id)+'"',p.name,new Date(p.updatedAt).toLocaleString('ru-RU')+' · '+p.model.parts.length+' дет.','folder',p.id===ctx.project().id?icon('check'):'')).join('');
     open('projects','Мои проекты',html);
     $('#import-file').addEventListener('change',async e=>{try{if(e.target.files[0])await ctx.openProject(await importProjectFile(e.target.files[0]));}catch(err){error(err.message);}});
-  }
-  function showMaterials(){
-    open('materials','Материалы',Object.entries(materials).map(([id,[name,kind]])=>'<button class="option'+(id===ctx.project().material?' active':'')+'" data-material="'+id+'"><span class="swatch '+id+'"></span><span><strong>'+name+'</strong><small>'+kind+'</small></span>'+(id===ctx.project().material?icon('check'):'')+'</button>').join(''));
   }
   function rename(){
     open('rename','Название проекта','<form id="rename-form">'+input('rename-input','Название',ctx.project().name,'text','required maxlength="100"')+'<div class="dialog-actions"><button class="button primary" type="submit">Сохранить название</button></div></form>');
@@ -84,11 +82,12 @@ export function installDialogs(ctx){
     open('settings','Настройки студии','<label class="formlabel">Тема'+select('ui-theme',{light:'Светлая · Ателье',dark:'Тёмная'},ctx.state().dark?'dark':'light')+'</label><label class="checkline">Сетка холста<input id="show-grid" type="checkbox" '+(ctx.state().grid?'checked':'')+'></label><div class="dialog-actions">'+btn('settings-apply','Применить',true)+'</div>');
   }
   function help(){
-    const keys=[['Выбрать деталь','V'],['Вращать 3D-модель','R'],['Переместить вид','H'],['Вписать модель','F'],['Сохранить проект','Ctrl + S'],['Отменить изменение','Ctrl + Z'],['Повторить изменение','Ctrl + Shift + Z']];
+    const keys=[['Выбрать деталь','V'],['Вращать 3D-модель','R'],['Вращать 3D-модель мышью','Зажать колёсико и вести'],['Переместить вид','H'],['Вписать модель','F'],['Копировать панель свободной сборки','Ctrl + C'],['Вставить панель свободной сборки','Ctrl + V'],['Сохранить проект','Ctrl + S'],['Отменить изменение','Ctrl + Z'],['Повторить изменение','Ctrl + Shift + Z']];
     open('help','Справка студии','<p class="dialog-description">Выберите шаблон и введите наружные размеры в миллиметрах. Откройте чертёж для проверки деталей, затем раскладку для выбора листа. В меню экспорта доступны файлы проекта.</p>'+keys.map(([name,key])=>'<div class="checkline">'+name+'<kbd>'+key+'</kbd></div>').join('')+'<p class="section-subtle">Проекты сохраняются в этом браузере. JSON позволяет перенести проект или восстановить его из резервной копии.</p>');
   }
   function exporting(){
     const state=ctx.state();
+    const kerf=ctx.project().kerf??0;
     const invalid=state.issues.length>0;
     const formats=invalid?{json:formatLabels.json}:formatLabels;
     if(!Object.hasOwn(formats,format))format='json';
@@ -100,9 +99,14 @@ export function installDialogs(ctx){
     for(const p of ctx.project().model.parts)scopes['part-'+p.id]=p.name;
     const defaultScope=state.selected?'part-'+state.selected:'sheet-'+state.sheetIndex;
     const technical=['svg','dxf'].includes(format);
+    const production=technical||format==='zip';
+    const kerfNote=production
+      ? detailLine('Компенсация ширины реза',kerf>0?'Включена · '+kerfNumber(kerf)+' мм':'Выключена · 0 мм')+
+        (kerf>0?'<p class="section-subtle">Повторная компенсация в программе станка изменит размер детали.</p>':'')
+      : '';
     const invalidNote=ctx.project().model.parts.length?'Исправьте параметры для получения чертежей. Черновик можно сохранить в JSON.':'Пустой проект можно сохранить в JSON. Для чертежей добавьте первую панель.';
-    open('export','Экспорт проекта',(invalid?'<p class="field-error">'+invalidNote+'</p>':'')+'<label class="formlabel">Формат'+select('export-format',formats,format)+'</label><p class="dialog-description">'+contents[format]+'</p>'+(technical?'<label class="formlabel">Что включить'+select('export-scope',scopes,defaultScope)+'</label>':'')+((format==='zip'||technical)&&state.layoutError?'<p class="field-error">'+esc(state.layoutError)+'</p>':'')+'<div class="dialog-actions">'+btn('download','Скачать файл',true)+'</div>');
-    if(format==='zip'&&!state.layout)$('[data-action="download"]',body).disabled=true;
+    open('export','Экспорт проекта',(invalid?'<p class="field-error">'+invalidNote+'</p>':'')+'<label class="formlabel">Формат'+select('export-format',formats,format)+'</label><p class="dialog-description">'+contents[format]+'</p>'+(technical?'<label class="formlabel">Что включить'+select('export-scope',scopes,defaultScope)+'</label>':'')+kerfNote+(production&&state.layoutError?'<p class="field-error">'+esc(state.layoutError)+'</p>':'')+'<div class="dialog-actions">'+btn('download','Скачать файл',true)+'</div>');
+    if((format==='zip'||technical&&kerf>0)&&!state.layout)$('[data-action="download"]',body).disabled=true;
     $('#export-format').onchange=e=>{format=e.target.value;exporting();$('#export-format').focus();};
   }
   async function exportFile(){
@@ -116,11 +120,12 @@ export function installDialogs(ctx){
     if(format==='png')data=await png();
     if(format==='csv'){data=exportCSV(model,p.sheet?.quantity??1);type='text/csv;charset=utf-8';}
     if(format==='svg'||format==='dxf'){
+      const kerf=p.kerf??0;
       const one=scope.startsWith('part-');
       const id=scope.slice(one?'part-'.length:'sheet-'.length);
-      if(!one&&!layout)throw new Error(state.layoutError);
-      if(format==='svg'){data=one?exportPartSVG(model,id):exportSVG(model,layout,Number(id));type='image/svg+xml';}
-      else data=one?exportPartDXF(model,id):exportDXF(model,layout,Number(id));
+      if((!one||kerf>0)&&!layout)throw new Error(state.layoutError);
+      if(format==='svg'){data=one?exportPartSVG(model,id,kerf):exportSVG(model,layout,Number(id));type='image/svg+xml';}
+      else data=one?exportPartDXF(model,id,kerf):exportDXF(model,layout,Number(id));
       name=stem+'-'+(one?id:'лист-'+(Number(id)+1))+'.'+format;
     }
     if(format==='zip'){
@@ -138,13 +143,20 @@ export function installDialogs(ctx){
   async function action(name){
     if(name==='new-free'){await ctx.openProject(createProject('free'));return true;}
     if(name==='add-panel'||name==='edit-panel'){showPanelEditor({ctx,open,close,error},name==='edit-panel');return true;}
+    if(name==='edit-lid'){showLidEditor({ctx,open,close,error});return true;}
+    if(['create-joint','edit-joint','snapped-joint'].includes(name)){dispose=showJointEditor({ctx,open,close},name);return true;}
     if(name==='cost' && ctx.project().model.params.thickness===null){
       open('cost','Калькуляция','<p>'+(!ctx.project().model.parts.length?'Добавьте первую панель.':'Расчёт доступен для сборки из листов одной толщины. Толщина каждой панели указана в спецификации CSV.')+'</p>');return true;
     }
     if(name==='catalog'||name==='new'){catalog(name==='new');return true;}
-    const simple={projects,materials:showMaterials,rename,'sheet-settings':sheetSettings,validate,camera,settings,help,export:exporting,close};
+    const simple={projects,rename,'sheet-settings':sheetSettings,validate,camera,settings,help,export:exporting,close};
     if(Object.hasOwn(simple,name)){await simple[name]();return true;}
-    if(name==='cost'){const {showCost}=await import('./cost-dialog.js');showCost({dialog,title,body,project:ctx.project(),layoutOptions:ctx.project().sheet??DEFAULT_SHEET});return true;}
+    if(name==='cost'){
+      const {showCost}=await import('./cost-dialog.js');
+      const project=ctx.project();
+      showCost({dialog,title,body,project,layoutOptions:{...(project.sheet??DEFAULT_SHEET),kerf:project.kerf??0}});
+      return true;
+    }
     if(name==='import'){$('#import-file').click();return true;}
     if(name==='duplicate'){await ctx.openProject(duplicateProject(ctx.project()));return true;}
     if(name==='camera-apply'){ctx.applyCamera($('#view-name').value,$('#view-proj').value,$('#view-style').value);close();return true;}
@@ -152,6 +164,7 @@ export function installDialogs(ctx){
     if(name==='download'){const button=$('[data-action="download"]',body);button.disabled=true;try{await exportFile();}catch(err){error(err.message);}finally{button.disabled=false;}return true;}
     return false;
   }
+  dialog.addEventListener('close',()=>{if(!dialog.open){dispose?.();dispose=null;}});
   dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)close();}});
   return {action,error,open:()=>dialog.open,close,views};
 }

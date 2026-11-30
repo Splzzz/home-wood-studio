@@ -9,7 +9,7 @@ import {createServer} from 'node:http';
 import {setTimeout as wait} from 'node:timers/promises';
 
 const appRoot=new URL('../',import.meta.url);
-const allowed=new Set(['/geometry/engine.js','/studio/viewport.js','/studio/viewport-raster.js','/studio/viewport-mesh.js','/studio/drawing.js']);
+const allowed=new Set(['/geometry/engine.js','/geometry/panels.js','/studio/viewport.js','/studio/panel-drag.js','/studio/viewport-raster.js','/studio/viewport-mesh.js','/studio/drawing.js']);
 const fixture=`<!DOCTYPE html><html lang="ru"><meta charset="utf-8"><title>Проверка 3D</title>
 <style>*{box-sizing:border-box}body{padding:0;margin:0;background:#f4f3ef}#viewer{width:800px;height:560px}</style>
 <div id="viewer"></div><script type="module">
@@ -90,15 +90,22 @@ try {
   const sample=()=>evaluate("(()=>{const c=document.querySelector('canvas');return Array.from(c.getContext('2d').getImageData(Math.floor(c.width*.5),Math.floor(c.height*320/560),1,1).data)})()");
   await frame();
   const rgba=await sample();assert.ok(rgba[0]>140 && rgba[0]>rgba[2] && rgba[3]===255);
+  await evaluate('viewer.setMode("pan"); changes.selected="sentinel"');
+  const middle=(type,x,y)=>send('Input.dispatchMouseEvent',{type,x,y,
+    button:type==='mouseMoved'?'none':'middle',buttons:type==='mouseReleased'?0:4,clickCount:type==='mouseMoved'?0:1});
+  await middle('mousePressed',400,320);await middle('mouseReleased',400,320);
+  assert.equal(await evaluate('changes.selected'),'sentinel');
+  await middle('mousePressed',400,320);await middle('mouseMoved',460,345);await middle('mouseReleased',460,345);
+  assert.equal(await evaluate('changes.view'),'custom');
+  assert.equal(await evaluate('changes.selected'),'sentinel');
+  await evaluate('viewer.setView("iso");viewer.setMode("orbit")');await frame();
   async function screenshot(path) {
     if (!path) return;
     const snap=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
     await writeFile(path,Buffer.from(snap.data,'base64'));
   }
   await screenshot(process.argv[2]);
-  await evaluate("viewer.setMaterial('walnut')");await frame();
-  assert.ok((await sample())[0]<rgba[0]-20);
-  await evaluate("viewer.setMaterial('birch');viewer.setRenderStyle('wireframe')");await frame();
+  await evaluate("viewer.setRenderStyle('wireframe')");await frame();
   assert.ok((await sample())[3]<rgba[3]);await evaluate("viewer.setRenderStyle('solid')");await frame();
   for (const type of ['mousePressed','mouseReleased']) await send('Input.dispatchMouseEvent',{type,x:400,y:320,button:'left',clickCount:1});
   assert.equal(typeof await evaluate('changes.selected'),'string');

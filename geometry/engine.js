@@ -272,7 +272,7 @@ function framedLidParts(width,depth,height,t) {
   return parts;
 }
 
-function lidFrame(width,depth,height,t,slots=[]) {
+export function lidFrame(width,depth,height,t,slots=[],inset=t) {
   const rim=2.2*t, frontRim=Math.max(2*t,Math.min(18,depth*0.16));
   const halfGrip=Math.min(16,width*0.2), gripDepth=Math.min(8,frontRim*0.45);
   const grip=Array.from({length:13},(_,i)=>{
@@ -282,11 +282,18 @@ function lidFrame(width,depth,height,t,slots=[]) {
   grip[0][1]=grip[12][1]=0;
   const openingWidth=width-2*rim, openingDepth=depth-frontRim-rim;
   const opening=roundedOpening(rim,frontRim,openingWidth,openingDepth,Math.min(8,openingWidth/5,openingDepth/5));
-  const steps=edgeSteps(slots,t);
+  const steps=edgeSteps(slots,inset);
   const frame=[[0,0],...grip,[width,0],...steps.map(([y,inset])=>[width-inset,y]),
     [width,depth],[0,depth],...steps.map(([y,inset])=>[inset,y]).reverse()];
   return makePart('lid-frame','Цельная рамка крышки',width,depth,t,horizontal(0,0,height-t),frame,[opening]);
 }
+
+export const SLIDING_LID_PLAY = 0.4;
+export const slidingLidTabs = (start,run) => [0.2,0.5,0.8].map(center=>
+  [start+(center-0.065)*run,start+(center+0.065)*run]);
+export const slidingSlotEdges = (upper,lower,stop,floor,ceiling) =>
+  [[upper,ceiling],[stop,ceiling],[stop,floor],[lower,floor]];
+export const slidingTopTeeth = (tabs,top,t) => edgeSteps(tabs,t).map(([u,v])=>[u,top+v]);
 
 function slotSideWall(wall, floor, ceiling, stop, top, t, tabs) {
   shortenWall(wall,top);
@@ -294,17 +301,16 @@ function slotSideWall(wall, floor, ceiling, stop, top, t, tabs) {
   const topEdge=outline.findIndex(([,z])=>z===top);
   const upper=outline.findIndex(([,z],i)=>i>topEdge && z<=ceiling);
   const lower=outline.findIndex(([,z],i)=>i>=upper && z<floor);
-  outline.splice(upper,lower-upper,[outline[upper-1][0],ceiling],[stop,ceiling],
-    [stop,floor],[outline[lower][0],floor]);
-  outline.splice(topEdge+1,0,...edgeSteps(tabs,t).map(([y,z])=>[y,top+z]).reverse());
+  outline.splice(upper,lower-upper,...slidingSlotEdges(outline[upper-1][0],outline[lower][0],stop,floor,ceiling));
+  outline.splice(topEdge+1,0,...slidingTopTeeth(tabs,top,t).reverse());
   wall.height=top+t;
 }
 
 function slottedLidParts(width,depth,height,t) {
-  const play=0.4, top=height-t, ceiling=top-t, floor=ceiling-t-play, stop=depth-2*t;
+  const play=SLIDING_LID_PLAY, top=height-t, ceiling=top-t, floor=ceiling-t-play, stop=depth-2*t;
   const parts=generateProject('open-box',{width,depth,height,thickness:t}).parts;
   const run=depth-2*t;
-  const tabs=[0.2,0.5,0.8].map(center=>[t+(center-0.065)*run,t+(center+0.065)*run]);
+  const tabs=slidingLidTabs(t,run);
   for (const wall of parts.slice(1)) {
     if (wall.id==='left' || wall.id==='right') slotSideWall(wall,floor,ceiling,stop,top,t,tabs);
     else shortenWall(wall,wall.id==='front' ? floor-0.2 : top);
@@ -742,15 +748,76 @@ export function validateGeometry(model) {
   return errors;
 }
 
+// Leave room for independent rounding of exported coordinates at six decimals.
+const MIN_CUT_GAP = 0.000002;
+const cutCoordinate = value => Number(value.toFixed(6));
+
+function offsetRing(ring, offset) {
+  const winding=Math.sign(ring.reduce((sum,[x,y],i)=>{
+    const [nx,ny]=ring[(i+1)%ring.length];
+    return sum+x*ny-y*nx;
+  },0));
+  const edges=ring.map(([x,y],i)=>{
+    const [nx,ny]=ring[(i+1)%ring.length];
+    const dx=nx-x,dy=ny-y;
+    const length=Math.hypot(dx,dy);
+    return [dx/length,dy/length];
+  });
+  const moved=ring.map(([x,y],i)=>{
+    const [dx,dy]=edges[i], [px,py]=edges[(i+edges.length-1)%edges.length];
+    // Intersect the two shifted edge lines at their shared corner.
+    const projection=1+dx*px+dy*py;
+    if(projection<=EPSILON)throw new RangeError('Нельзя сместить контур возле острого разворота.');
+    const shift=offset*winding/projection;
+    return [x+(dy+py)*shift,y-(dx+px)*shift];
+  });
+  // An inset can pass through a narrow slot and produce a simple polygon with reversed edges.
+  if (edges.some(([dx,dy],i)=>{
+    const [x,y]=moved[i], [nx,ny]=moved[(i+1)%moved.length];
+    return cutCoordinate((nx-x)*dx+(ny-y)*dy)<=EPSILON;
+  })) throw new RangeError('После компенсации исчезает участок контура. Уменьшите ширину реза.');
+  return moved;
+}
+
+/** Derive cutting paths from the nominal snapshot in a local origin at the cut bounds. */
+export function cuttingModel(model, kerf=0) {
+  if (!Number.isFinite(kerf) || kerf<0) throw new RangeError('Введите неотрицательную ширину реза в миллиметрах.');
+  if (kerf===0) return model;
+  const issues=validateGeometry(model);
+  if (issues.length) fail(issues);
+  const parts=model.parts.map(part=>{
+    try {
+      const outer=offsetRing(part.outline,kerf/2);
+      const left=Math.min(...outer.map(p=>p[0])), top=Math.min(...outer.map(p=>p[1]));
+      const normalize=ring=>ring.map(([x,y])=>[cutCoordinate(x-left),cutCoordinate(y-top)]);
+      const outline=normalize(outer);
+      const holes=part.holes.map(ring=>normalize(offsetRing(ring,-kerf/2)));
+      return {...part,outline,holes,width:Math.max(...outline.map(p=>p[0])),height:Math.max(...outline.map(p=>p[1]))};
+    } catch (error) {
+      throw new RangeError('Деталь «'+part.name+'». '+error.message);
+    }
+  });
+  const errors=validateGeometry({...model,parts});
+  if (errors.length) {
+    const error=errors[0], part=parts.find(p=>p.id===error.field);
+    throw new RangeError('Компенсация реза'+(part?' · деталь «'+part.name+'»':'')+'. '+error.message+' Уменьшите ширину реза.');
+  }
+  return {...model,parts};
+}
+
 /** Place bounding rectangles on shelves, largest height first. Grain direction is preserved. */
 export function layoutParts(model, options = {}) {
-  const {sheetWidth=600,sheetHeight=400,gap=4,margin=5,quantity=1}=options;
+  const {sheetWidth=600,sheetHeight=400,gap=4,margin=5,quantity=1,kerf=0}=options;
   if (![sheetWidth,sheetHeight].every(v=>within(v,1,20000)) || ![gap,margin].every(v=>within(v,0,2000))
     || !Number.isInteger(quantity) || !within(quantity,1,100)) fail([issue('layout','Проверьте размеры листа, отступы и количество изделий (1–100).')]);
-  const errors=validateGeometry(model);
-  if (errors.length) fail(errors);
+  const cut=cuttingModel(model,kerf);
+  if (cut===model) {
+    const errors=validateGeometry(model);
+    if (errors.length) fail(errors);
+  }
   const usableWidth=sheetWidth-2*margin, usableHeight=sheetHeight-2*margin;
-  const parts=[...model.parts].sort((a,b) => b.height-a.height || b.width-a.width || (a.id<b.id ? -1 : 1));
+  const clearance=kerf>0?Math.max(gap,MIN_CUT_GAP):gap;
+  const parts=[...cut.parts].sort((a,b) => b.height-a.height || b.width-a.width || (a.id<b.id ? -1 : 1));
   const sheets=[];
   for (const part of parts) {
     if (part.width>usableWidth+EPSILON || part.height>usableHeight+EPSILON) fail([issue(part.id,`Деталь «${part.name}» не помещается на лист. Увеличьте размер листа или уменьшите отступ.`)]);
@@ -769,15 +836,15 @@ export function layoutParts(model, options = {}) {
       if (!targetShelf) {
         targetShelf={y:targetSheet.nextY,height:part.height,nextX:margin};
         targetSheet.shelves.push(targetShelf);
-        targetSheet.nextY+=part.height+gap;
+        targetSheet.nextY+=part.height+clearance;
       }
       targetSheet.placements.push({partId:part.id,x:targetShelf.nextX,y:targetShelf.y,width:part.width,height:part.height,copy,rotation:0});
-      targetShelf.nextX+=part.width+gap;
+      targetShelf.nextX+=part.width+clearance;
     }
   }
   const area=model.parts.reduce((sum,part)=>sum+partArea(part),0)*quantity;
   const available=sheets.length*sheetWidth*sheetHeight;
-  return {sheets:sheets.map(({index,placements})=>({index,placements})),sheetWidth,sheetHeight,gap,margin,quantity,area,
+  return {sheets:sheets.map(({index,placements})=>({index,placements})),sheetWidth,sheetHeight,gap,margin,quantity,area,...(kerf>0?{kerf}:{}),
     utilization:round(100*area/available),remainingArea:available-area};
 }
 
@@ -787,7 +854,10 @@ export function validateLayout(model,layout) {
   if (![sheetWidth,sheetHeight].every(v=>within(v,1,20000)) || ![gap,margin].every(v=>within(v,0,2000))
     || !Number.isInteger(quantity) || !within(quantity,1,100)) return [issue('layout','Некорректные параметры листа.')];
   if (!Array.isArray(model?.parts) || model.parts.length>100 || !model.parts.every(p=>p && typeof p.id==='string')) return [issue('layout','Повреждён список деталей проекта.')];
-  const errors=[], seen=new Set(), parts=new Map(model.parts.map(p=>[p.id,p]));
+  let cut;
+  try { cut=cuttingModel(model,layout.kerf); }
+  catch (error) { return [issue('kerf',error.message)]; }
+  const errors=[], seen=new Set(), parts=new Map(cut.parts.map(p=>[p.id,p]));
   const expected=parts.size*quantity;
   if (layout.sheets.length>expected) return [issue('layout','В раскладке лишние листы.')];
   let total=0;
@@ -806,14 +876,20 @@ export function validateLayout(model,layout) {
       seen.add(key);
       if (Math.abs(p.width-part.width)>EPSILON || Math.abs(p.height-part.height)>EPSILON) errors.push(issue(p.partId,'Неверные габариты размещения.'));
       if (p.x<margin-EPSILON || p.y<margin-EPSILON || p.x+p.width>sheetWidth-margin+EPSILON || p.y+p.height>sheetHeight-margin+EPSILON) {
-        errors.push(issue(p.partId,'Деталь выходит за рабочую область листа.'));
+        errors.push(issue(p.partId,'Лист '+(index+1)+' · деталь «'+part.name+'» выходит за рабочую область листа.'));
       }
       for (let j=0;j<i;j++) {
         const other=sheet.placements[j];
         if (!other) continue;
         const separated = p.x+p.width+gap<=other.x+EPSILON || other.x+other.width+gap<=p.x+EPSILON
           || p.y+p.height+gap<=other.y+EPSILON || other.y+other.height+gap<=p.y+EPSILON;
-        if (!separated) {errors.push(issue(p.partId,'Между деталями недостаточно места.'));break;}
+        const separatedAfterRounding=!layout.kerf
+          || cutCoordinate(p.x+p.width)<cutCoordinate(other.x) || cutCoordinate(other.x+other.width)<cutCoordinate(p.x)
+          || cutCoordinate(p.y+p.height)<cutCoordinate(other.y) || cutCoordinate(other.y+other.height)<cutCoordinate(p.y);
+        if (!separated || !separatedAfterRounding) {
+          errors.push(issue(p.partId,'Лист '+(index+1)+' · между деталью «'+part.name+'» и соседней траекторией недостаточно места.'));
+          break;
+        }
       }
     }
   }
