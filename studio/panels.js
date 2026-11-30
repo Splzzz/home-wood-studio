@@ -1,10 +1,12 @@
 import {DIMENSION_LIMITS, FOUR_SHELF_ENGINE_VERSION, FRAMED_LID_ENGINE_VERSION, JOINED_PHONE_ENGINE_VERSION, HINGED_BOX_ENGINE_VERSION, LEGACY_HINGED_BOX_ENGINE_VERSION, STRAIGHT_SEAM_ENGINE_VERSION, SLOTTED_LID_ENGINE_VERSION, SHELF_COUNT, organizerCellSize, shelfSpacingRange, TEMPLATES, generateProject} from '../geometry/engine.js';
 import {icon} from './icons.js';
 import {renderThumbnail} from './viewport.js';
+import {jointContacts,jointPanels,panelInterior,panelPairKey} from '../geometry/panels.js';
 
 export const $ = (selector, root=document) => root.querySelector(selector);
 export const escapeHTML = value => String(value).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const number = value => Number(value).toLocaleString('ru-RU',{maximumFractionDigits:2});
+export const kerfNumber = value => value.toLocaleString('ru-RU',{useGrouping:false,maximumFractionDigits:32});
 export const materials = {
   birch:['Берёзовая фанера','Слоистая древесина'], oak:['Дуб','Массив древесины'],
   walnut:['Орех','Массив древесины'], mdf:['МДФ','Древесная плита'],
@@ -51,11 +53,12 @@ function group(title, body, end=''){
 }
 const DIMENSION_SLIDER_MAX = {width:500, depth:500, height:350};
 
-export function field(label,key,value,unit='мм',axis='',issue='',dimensionValue){
+export function field(label,key,value,unit='мм',axis='',issue='',dimensionValue,hint=''){
   const hasSlider=dimensionValue!==undefined;
   const title='<span>'+(axis?'<span class="axis-tag">'+axis+'</span>':'')+label+'</span>';
   const errorId='field-error-'+key;
-  const description=issue?' aria-describedby="'+errorId+'"':'';
+  const descriptions=[...(issue?[errorId]:[]),...(hint?['field-hint-'+key]:[])];
+  const description=descriptions.length?' aria-describedby="'+descriptions.join(' ')+'"':'';
   const input='<span class="numberbox'+(issue?' invalid':'')+'"><input inputmode="decimal" autocomplete="off" maxlength="32" data-field="'+key+'" aria-label="'+label+'" aria-invalid="'+!!issue+'"'+description+' value="'+escapeHTML(value??'')+'"><small>'+unit+'</small></span>';
   const slider=hasSlider
     ? '<input type="range" data-dimension="'+key+'" aria-label="'+label+', мм — ползунок" title="Размер свыше '+DIMENSION_SLIDER_MAX[key]+' мм можно ввести в поле" min="'+DIMENSION_LIMITS[key][0]+'" max="'+DIMENSION_SLIDER_MAX[key]+'" step="1" value="'+escapeHTML(dimensionValue)+'">'
@@ -63,11 +66,8 @@ export function field(label,key,value,unit='мм',axis='',issue='',dimensionValu
   return (hasSlider
     ? '<div class="field-row dimension-row">'+title+slider+'<label>'+input+'</label></div>'
     : '<label class="field-row">'+title+input+'</label>')+
-    (issue?'<p id="'+errorId+'" class="field-error" role="status">'+escapeHTML(issue)+'</p>':'');
-}
-export function materialRow(id){
-  const [label,description]=materials[id];
-  return '<button class="material-select" data-action="materials"><span class="swatch '+id+'"></span><span><strong>'+label+'</strong><small>'+description+'</small></span>'+icon('chevronDown')+'</button>';
+    (issue?'<p id="'+errorId+'" class="field-error" role="status">'+escapeHTML(issue)+'</p>':'')+
+    (hint?'<p id="field-hint-'+key+'" class="section-subtle">'+escapeHTML(hint)+'</p>':'');
 }
 export function detailLine(left,right){return '<div class="detail-line"><span>'+escapeHTML(left)+'</span><strong>'+escapeHTML(right)+'</strong></div>';}
 function organizerCells(project,error){
@@ -91,24 +91,44 @@ function organizerCells(project,error){
     size('Внутренняя ширина ячейки','cellWidth',cellWidth)+size('Внутренняя глубина ячейки','cellDepth',cellDepth)+stepper+
     (dividerError?'<p id="divider-error" class="field-error" role="status">'+escapeHTML(dividerError)+'</p>':''));
 }
+function interiorLines(dimensions, count=1, label='Ш × Г × В') {
+  const liters=dimensions.reduce((volume,dimension)=>volume*dimension,count)/1e6;
+  return detailLine(label,dimensions.map(number).join(' × ')+' мм')+
+    detailLine(count>1?'Общий объём':'Расчётный объём',(liters<0.01?'меньше 0,01':number(liters))+' л');
+}
 function boxInterior(model, invalid) {
   const {templateId,params,parts}=model;
-  if (!['open-box','lidded-box','hinged-box','sliding-lid-box'].includes(templateId)) return '';
+  const groupInterior=body=>group('Внутри корпуса',body);
   if (invalid) {
-    return group('Внутри корпуса','<p class="section-subtle">Исправьте параметры для расчёта.</p>');
+    return groupInterior('<p class="section-subtle">Исправьте параметры для расчёта.</p>');
+  }
+  if (templateId==='free') {
+    const dimensions=panelInterior(model);
+    if (dimensions) return groupInterior(interiorLines(dimensions));
+  }
+  if (templateId==='drawer-cabinet') {
+    return groupInterior([1,2,3].map(i=>{
+      const bottom=parts.find(part=>part.id===`drawer-${i}-bottom`);
+      const wall=parts.find(part=>part.id===`drawer-${i}-left`);
+      const t=bottom.thickness;
+      return interiorLines([bottom.width-2*t,bottom.height-2*t,wall.frame.origin[2]+wall.height-bottom.frame.origin[2]-t],1,'Ящик '+i+' · Ш × Г × В');
+    }).join(''));
   }
   const {width,depth,height,thickness}=params;
   const bottom=parts.find(part=>part.id==='bottom');
+  if (!bottom) return groupInterior(detailLine('Ш × Г × В','—')+detailLine('Расчётный объём','—')+
+    '<p class="section-subtle">'+(templateId==='free'?'Нужны дно и четыре стенки.':'У макета нет корпуса с внутренним объёмом.')+'</p>');
   const lid=parts.find(part=>part.id==='lid-insert') ??
-    parts.find(part=>part.id==='lid' || part.id==='leaf-1');
-  const dimensions=[width-2*thickness,depth-2*thickness,(lid?.frame.origin[2] ?? height)-bottom.thickness];
-  const liters=dimensions.reduce((volume,dimension)=>volume*dimension,1)/1e6;
-  return group('Внутри корпуса',
-    detailLine('Ш × Г × В',dimensions.map(number).join(' × ')+' мм')+
-    detailLine('Расчётный объём',(liters<0.01?'меньше 0,01':number(liters))+' л'));
+    parts.find(part=>['lid','leaf-1','pencil-guide'].includes(part.id));
+  const innerHeight=(lid?.frame.origin[2] ?? height)-bottom.thickness;
+  if (templateId==='organizer') {
+    const {cellWidth,cellDepth}=organizerCellSize(model);
+    return groupInterior(interiorLines([cellWidth,cellDepth,innerHeight],params.dividers+1,'Ячейка · Ш × Г × В'));
+  }
+  return groupInterior(interiorLines([width-2*thickness,depth-2*thickness,innerHeight]));
 }
-export function inspector({project,selected,mode,issues,layout,layoutError,sheet,values,lidOpen}){
-  const {model,material}=project, {params}=model;
+export function inspector({project,selected,mode,issues,layout,layoutError,sheet,values,lidOpen,panelLidOpen}){
+  const {model}=project, {params}=model;
   const lidWithEars=model.templateId==='hinged-box' && ![LEGACY_HINGED_BOX_ENGINE_VERSION,STRAIGHT_SEAM_ENGINE_VERSION].includes(model.engineVersion) && params.leaves===2
     ? model.parts.find(part=>part.id==='leaf-1') : null;
   const lidWithGrip=model.templateId==='hinged-box' && model.engineVersion===HINGED_BOX_ENGINE_VERSION && params.leaves===1
@@ -117,14 +137,30 @@ export function inspector({project,selected,mode,issues,layout,layoutError,sheet
   const error=k=>issues.find(i=>i.field===k)?.message || '';
   const part=model.parts.find(p=>p.id===selected);
   const free=model.templateId==='free';
+  const kerfField=field('Ширина реза, мм','kerf',raw.kerf??kerfNumber(project.kerf??0),'','',
+    error('kerf')||(model.parts.length&&project.kerf>0?layoutError:''),undefined,
+    'Введите полную ширину реза, измеренную на пробном образце. 0 отключает компенсацию.');
   let html;
   if (free) {
+    const lid=model.source.lid;
+    const joined=new Set(model.source.joints.filter(joint=>!Array.isArray(joint)).map(joint=>panelPairKey(...jointPanels(joint))));
+    const contacts=jointContacts(model.source.panels);
+    const hasJoint=({tab,slot})=>joined.has(panelPairKey(tab,slot));
     const controls='<button class="button primary" data-action="add-panel">Добавить панель</button>'+
-      (part?'<button class="button" data-action="edit-panel">Изменить панель</button>':'');
+      (model.source.panels.some(panel=>panel.id===selected)?'<button class="button" data-action="edit-panel">Изменить панель</button>':'')+
+      (contacts.some(pair=>!hasJoint(pair))?'<button class="button" data-action="create-joint">Создать стык</button>':'')+
+      (contacts.some(hasJoint)?'<button class="button" data-action="edit-joint">Изменить стык</button>':'')+
+      (model.source.panels.length?'<button class="button" data-action="edit-lid">'+(lid?'Изменить крышку':'Добавить крышку')+'</button>':'')+
+      (lid && mode==='model'?'<button class="button" data-action="toggle-lid" aria-pressed="'+panelLidOpen+'">'+
+        (panelLidOpen?'Закрыть ':'Открыть ')+(lid.count>1?'створки':'крышку')+'</button>':'');
     html=group('Панели',detailLine('Деталей в сборке',model.parts.length)+detailLine('Стыков',model.source.joints.length)+
       (model.parts.length?detailLine('Габариты, мм',[params.width,params.depth,params.height].map(number).join(' × ')):'')+
-      '<div class="panel-actions">'+controls+'</div>'+(model.parts.length&&!part?'<p class="section-subtle">Выберите деталь в дереве, на модели или чертеже для редактирования.</p>':''));
-    html+=group('Материал',materialRow(material));
+      '<div class="panel-actions">'+controls+'</div>'+(model.parts.length?'<p class="section-subtle">'+
+        (mode==='model'?'Фиолетовые стрелки по краям меняют размер. Стрелки X, Y, Z перемещают панель. Для точного ввода выберите «Изменить панель».':
+          'Выберите деталь на чертеже или в дереве для редактирования.')+'</p>':''));
+    const thickness=field('Толщина листа','panelThickness',raw.panelThickness??project.panelThickness??params.thickness??4,
+      'мм','',error('panelThickness'),undefined,'Толщина по умолчанию для новых панелей.');
+    html+=group('Параметры раскроя',thickness+kerfField)+boxInterior(model,false);
   } else {
     const organizer=model.templateId==='organizer';
     const byCell=organizer && project.sizingMode==='cell';
@@ -141,8 +177,8 @@ export function inspector({project,selected,mode,issues,layout,layoutError,sheet
       (lidWithEars?detailLine('Глубина с ушками',number(lidWithEars.height)+' мм'):'')+
       (lidWithGrip?detailLine('Ширина с ушком',number(lidWithGrip.frame.origin[0]+lidWithGrip.width)+' мм'):''),
       lidWithEars||lidWithGrip?'по корпусу':'наружные');
-    html+=organizer?organizerCells(project,error):boxInterior(model,issues.length>0);
-    html+=group('Материал',materialRow(material)+field('Толщина листа','thickness',raw.thickness,'мм','',error('thickness')));
+    html+=group('Толщина листа',field('Толщина листа','thickness',raw.thickness,'мм','',error('thickness'))+kerfField);
+    html+=(organizer?organizerCells(project,error):'')+boxInterior(model,issues.some(issue=>issue.field!=='kerf'));
   }
   if(mode==='layout'){
     const sheetInfo=layoutError?'<p class="field-error">'+escapeHTML(layoutError)+'</p>':detailLine('Заполнение листов',number(layout.utilization)+' %')+detailLine('Листов на тираж',layout.sheets.length);

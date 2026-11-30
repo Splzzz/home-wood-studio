@@ -1,4 +1,4 @@
-import {partArea} from '../geometry/engine.js';
+import {cuttingModel,partArea} from '../geometry/engine.js';
 
 const NS='http://www.w3.org/2000/svg';
 const mono='var(--mono, Consolas, monospace)';
@@ -50,7 +50,7 @@ export function sheetDrawing(model,layout,index,width,height) {
   const padX=Math.min(width*.14,59),padY=Math.min(height*.18,66);
   const scale=Math.max(.001,Math.min((width-2*padX)/layout.sheetWidth,(height-2*padY)/layout.sheetHeight));
   const w=layout.sheetWidth*scale,h=layout.sheetHeight*scale,x=(width-w)/2,y=(height-h)/2;
-  const byId=new Map(model.parts.map(p=>[p.id,p]));
+  const byId=new Map(cuttingModel(model,layout.kerf).parts.map(p=>[p.id,p]));
   const areas=new Map(model.parts.map(p=>[p.id,partArea(p)]));
   let cutArea=0;
   const items=sheet.placements.flatMap(placement=>{

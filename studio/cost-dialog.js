@@ -46,7 +46,7 @@ function quote(project,result) {
   article.append(element('p','',`${materials[project.material]??'Листовой материал'} · ${thickness} мм · ${width} × ${depth} × ${height} мм`));
   const preview=element('canvas');
   preview.width=340;preview.height=172;preview.setAttribute('aria-label','Изометрический вид изделия');
-  renderThumbnail(preview,project.model,project.material);
+  renderThumbnail(preview,project.model);
   article.append(preview);
   row(article,'Количество',result.quantity+' шт.','offer-line');
   if (result.savings) {

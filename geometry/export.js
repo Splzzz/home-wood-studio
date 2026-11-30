@@ -1,4 +1,4 @@
-import {layoutParts, partArea, toWorld, validateGeometry, validateLayout} from './engine.js';
+import {cuttingModel, layoutParts, partArea, toWorld, validateGeometry, validateLayout} from './engine.js';
 
 const number = value => String(Number(value.toFixed(6)));
 const xml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[char]));
@@ -12,12 +12,12 @@ function sheetGeometry(model, layout, sheetIndex) {
   checked(validateLayout(model,layout));
   const sheet=layout.sheets[sheetIndex];
   if (!Number.isInteger(sheetIndex) || !sheet) throw new RangeError('Укажите существующий лист.');
-  const parts=new Map(model.parts.map(part=>[part.id,part]));
+  const parts=new Map(cuttingModel(model,layout.kerf).parts.map(part=>[part.id,part]));
   return {width:layout.sheetWidth,height:layout.sheetHeight,items:sheet.placements.map(p=>({part:parts.get(p.partId),x:p.x,y:p.y,copy:p.copy}))};
 }
-function singlePart(model,id) {
+function singlePart(model,id,kerf) {
   checked(validateGeometry(model));
-  const part=model.parts.find(p=>p.id===id);
+  const part=cuttingModel(model,kerf).parts.find(p=>p.id===id);
   if (!part) throw new RangeError('Выберите существующую деталь.');
   return {width:part.width,height:part.height,items:[{part,x:0,y:0,copy:1}]};
 }
@@ -41,8 +41,8 @@ function svg({width,height,items}) {
 export function exportSVG(model,layout=layoutParts(model),sheetIndex=0) {
   return svg(sheetGeometry(model,layout,sheetIndex));
 }
-export function exportPartSVG(model,id) {
-  return svg(singlePart(model,id));
+export function exportPartSVG(model,id,kerf=0) {
+  return svg(singlePart(model,id,kerf));
 }
 
 /** ASCII DXF R2000, explicitly in millimetres. The CAD Y axis points upwards. */
@@ -98,8 +98,8 @@ function dxf({height,items}) {
 export function exportDXF(model,layout=layoutParts(model),sheetIndex=0) {
   return dxf(sheetGeometry(model,layout,sheetIndex));
 }
-export function exportPartDXF(model,id) {
-  return dxf(singlePart(model,id));
+export function exportPartDXF(model,id,kerf=0) {
+  return dxf(singlePart(model,id,kerf));
 }
 
 function csvCell(value) {

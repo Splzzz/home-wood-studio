@@ -1,4 +1,4 @@
-import {generateProject,openHingedBox,organizerCellSize,organizerOuterSize,validateParams,layoutParts,SHELF_SPACING_ENGINE_VERSION,shelfSpacingRange} from '../geometry/engine.js';
+import {generateProject,openHingedBox,organizerCellSize,organizerOuterSize,validateParams,layoutParts,validateLayout,SHELF_SPACING_ENGINE_VERSION,shelfSpacingRange} from '../geometry/engine.js';
 import {createViewport} from './viewport.js';
 import {createDrawing} from './drawing.js';
 import {createProject,openProjectStore,DEFAULT_SHEET} from './projects.js';
@@ -6,6 +6,7 @@ import {createSession} from './session.js';
 import {icon,mountIcons} from './icons.js';
 import {$,number,detailCount,inspector,treeMarkup,templateCards,CATALOG_TEMPLATES} from './panels.js';
 import {installDialogs} from './dialogs.js';
+import {buildPanelModel,jointPanels,openPanelLid,panelBox,panelPairKey} from '../geometry/panels.js';
 
 mountIcons();
 const getSetting=(name,defaultValue)=>{try{return localStorage.getItem('hws.'+name)??defaultValue;}catch{return defaultValue;}};
@@ -20,9 +21,10 @@ async function start(){
   try{remembered=await store.get(getSetting('last',''));}catch(err){notify(err.message);}
   const initial=remembered??createProject();
   const s={mode:'model',tool:'orbit',selected:null,view:'iso',style:'solid',projection:'perspective',
-    dark:getSetting('theme','light')==='dark',grid:getSetting('grid','yes')==='yes',dimensions:true,disassembly:0,lidOpen:true,
-    hidden:new Set(),collapsed:false,modelZoom:100,drawingZoom:100,issues:[],layout:null,layoutError:'',sheetIndex:0};
-  let renderedModel,renderedSheet,renderedTemplate,editGroup=false;
+    dark:getSetting('theme','light')==='dark',grid:getSetting('grid','yes')==='yes',dimensions:true,disassembly:0,disassemblyMode:'classic',lidOpen:true,panelLidOpen:false,
+    hidden:new Set(),collapsed:false,modelZoom:100,drawingZoom:100,issues:[],layout:null,layoutError:'',sheetIndex:0,snap:null};
+  let renderedModel,renderedSheet,renderedKerf,renderedTemplate,editGroup=false;
+  let copiedPanel=null;
   const past=[],future=[];
   const session=createSession(store,initial,status=>{
     if(status.conflict){notify('Изменения из другой вкладки сохранены. Ваша версия открыта отдельной копией.');renderNames();setSetting('last',status.project.id);return;}
@@ -35,7 +37,11 @@ async function start(){
     if(status.error)notify(status.error.message);
   }
   const project=()=>session.project;
-  const viewport=createViewport($('#viewport'),{onSelect:selectPart,onZoom:p=>{s.modelZoom=p;updateTools();},onCameraChange:view=>{s.view=view;updateTools();},onSpread:showDisassembly});
+  const displayModel=model=>model.templateId==='free'?(s.panelLidOpen?openPanelLid(model):model):
+    (s.lidOpen?openHingedBox(model):model);
+  const viewport=createViewport($('#viewport'),{onSelect:selectPart,onZoom:p=>{s.modelZoom=p;updateTools();},
+    onCameraChange:view=>{s.view=view;updateTools();},onSpread:showDisassembly,
+    onPanelMove:model=>edit({model}),onPanelFeedback:showPanelFeedback});
   const drawing=createDrawing($('#drawing'),{onSelect:selectPart,onZoom:p=>{s.drawingZoom=p;updateTools();}});
   const dialogs=installDialogs({project,store,session,state:()=>s,edit,selectPart,openProject,notify,applyCamera,applySettings,modelImage});
   function renderNames(){textAt('#project-name',project().name);textAt('#crumb-name',project().name);document.title=project().name+' — Home Wood Studio';}
@@ -92,12 +98,14 @@ async function start(){
   }
   function updateTools(){
     const three=s.mode==='model';
+    $('#panel-feedback').hidden=!three||!$('#panel-feedback-text').textContent;
     $('#viewport').hidden=!three;$('#drawing').hidden=three;$('#orientation').hidden=!three;
     $('[data-action="camera"]').hidden=!three;
     textAt('#zoom',(three?s.modelZoom:s.drawingZoom)+'%');
     for(const b of document.querySelectorAll('[data-mode]')){const active=b.dataset.mode===s.mode;b.classList.toggle('active',active);b.setAttribute('aria-selected',String(active));}
     for(const b of document.querySelectorAll('[data-tool]')){const active=b.dataset.tool===s.tool;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));b.disabled=b.dataset.tool==='orbit'&&!three;}
     $('[data-action="exploded"]').disabled=!three;
+    $('[data-action="exploded-flat"]').disabled=!three;
     $('#disassembly-controls').hidden=!three;
     const dim=$('[data-action="dimensions"]');dim.classList.toggle('active',s.dimensions);dim.setAttribute('aria-pressed',String(s.dimensions));
     $('#sheet-step').hidden=s.mode!=='layout'||!s.layout;
@@ -109,16 +117,44 @@ async function start(){
     textAt('#scene-count',summary);
     $('[data-action="undo"]').disabled=!past.length;$('[data-action="redo"]').disabled=!future.length;
   }
+  function showPanelFeedback(result){
+    const pair=result?.highlight?.pair;
+    s.snap=pair && result.phase==='end'?pair:null;
+    const button=$('[data-action="snapped-joint"]');
+    button.hidden=!s.snap;
+    if(s.snap){
+      const key=panelPairKey(pair.tab,pair.slot);
+      const exists=project().model.source.joints.some(joint=>!Array.isArray(joint)&&panelPairKey(...jointPanels(joint))===key);
+      button.textContent=exists?'Изменить стык':'Создать стык';
+    }
+    const name=id=>project().model.parts.find(part=>part.id===id)?.name;
+    const message=result?.error || (result?.highlight?.resizeSnap?'Размер привязан к грани · '+name(result.highlight.resizeSnap):pair
+      ? 'Контакт · '+name(pair.tab)+' / '+name(pair.slot)+(result.highlight.aligned?' · Кромки выровнены':'')
+      : result?.phase==='drag'?(result.field?'Изменение размера':'Перенос панели')+' · Esc отменяет':'');
+    textAt('#panel-feedback-text',message);
+    $('#panel-feedback').classList.toggle('invalid',!!result?.error);
+    $('#panel-feedback').hidden=s.mode!=='model'||!message;
+  }
   function numeric(raw){
     if(typeof raw==='number')return raw;
     if(typeof raw!=='string'||!/^\d+(?:[.,]\d+)?$/.test(raw.trim()))return NaN;
     return Number(raw.trim().replace(',','.'));
   }
   function readDraft(p=project(),draft=p.draft){
-    if (p.model.templateId==='free') return {issues:p.model.parts.length?[]:[{field:'parts',message:'Добавьте первую панель.'}]};
+    const rawKerf=draft?.kerf?.trim();
+    const kerf=rawKerf===undefined?p.kerf??0:numeric(/^[.,]/.test(rawKerf)?'0'+rawKerf:rawKerf);
+    const kerfIssues=Number.isFinite(kerf)&&kerf>=0?[]:[{field:'kerf',message:'Введите неотрицательную ширину реза, например 0,15.'}];
+    if (p.model.templateId==='free') {
+      const issues=p.model.parts.length?kerfIssues:[...kerfIssues,{field:'parts',message:'Добавьте первую панель.'}];
+      const panelThickness=draft?.panelThickness===undefined?p.panelThickness??null:numeric(draft.panelThickness);
+      if(panelThickness!==null && !(panelThickness>=1 && panelThickness<=25)){
+        issues.push({field:'panelThickness',message:'Введите толщину листа от 1 до 25 мм.'});
+      }
+      return {issues,kerf,panelThickness};
+    }
     const cellMode=p.sizingMode==='cell';
     const values={...p.model.params,...(cellMode?organizerCellSize(p.model):{})};
-    for(const [k,value] of Object.entries(draft??{}))values[k]=numeric(value);
+    for(const [k,value] of Object.entries(draft??{}))if(k!=='kerf')values[k]=numeric(value);
     if(cellMode && draft){
       const {thickness,dividers}=p.model.params;
       const nextThickness=Number.isFinite(values.thickness)?values.thickness:thickness;
@@ -147,31 +183,37 @@ async function start(){
           message:'Размер ячейки несовместим с габаритами изделия. '+issue.message};
       });
     }
-    return {values,issues};
+    return {values,issues:[...issues,...kerfIssues],kerf};
   }
   function render(preserveInput=false,keepSliders=false){
     const p=project();
     const needModel=renderedModel!==p.model;
     const sheet=p.sheet??DEFAULT_SHEET;
     ({values:s.values,issues:s.issues}=readDraft());
-    if(needModel||renderedSheet!==sheet){
+    const kerf=p.kerf??0;
+    if(needModel||renderedSheet!==sheet||renderedKerf!==kerf){
       if (!p.model.parts.length) {s.layout=null;s.layoutError='Добавьте первую панель для раскладки.';}
-      else try{s.layout=layoutParts(p.model,sheet);s.layoutError='';}catch(err){s.layout=null;s.layoutError=err.message;}
+      else try{
+        s.layout=layoutParts(p.model,{...sheet,kerf});
+        const problem=kerf>0?validateLayout(p.model,s.layout)[0]:null;
+        if(problem)throw new Error(problem.message);
+        s.layoutError='';
+      }catch(err){s.layout=null;s.layoutError=err.message;}
       s.sheetIndex=Math.min(s.sheetIndex,Math.max(0,(s.layout?.sheets.length??1)-1));
       if(!p.model.parts.some(part=>part.id===s.selected))s.selected=null;
       s.hidden=new Set([...s.hidden].filter(id=>p.model.parts.some(part=>part.id===id)));
-      viewport.setModel(s.lidOpen?openHingedBox(p.model):p.model);drawing.setModel(p.model);drawing.setLayout(s.layout);drawing.setSheet(s.sheetIndex);
-      renderedModel=p.model;renderedSheet=sheet;
+      viewport.setModel(displayModel(p.model));drawing.setModel(p.model);drawing.setLayout(s.layout);drawing.setSheet(s.sheetIndex);
+      renderedModel=p.model;renderedSheet=sheet;renderedKerf=kerf;
     }
-    viewport.setHidden(s.hidden);viewport.setSelected(s.selected);drawing.setSelected(s.selected);viewport.setMaterial(p.material);
+    viewport.setHidden(s.hidden);viewport.setSelected(s.selected);drawing.setSelected(s.selected);
     renderNames();renderTree();renderInspector(preserveInput,keepSliders);
     if(renderedTemplate!==p.model.templateId){templateCards($('#templates'),CATALOG_TEMPLATES,p.model.templateId);renderedTemplate=p.model.templateId;}
     textAt('#footer-count',detailCount(p.model.parts.length));renderStatus();
     updateTools();
   }
   function snapshot(){
-    const {model,name,material,draft,sheet,sizingMode='outer'}=project();
-    return {model,name,material,draft,sheet:sheet??DEFAULT_SHEET,...(model.templateId==='organizer'?{sizingMode}:{})};
+    const {model,name,material,draft,sheet,kerf=0,sizingMode='outer'}=project();
+    return {model,name,material,draft,kerf,...(model.templateId==='free'?{panelThickness:project().panelThickness??null}:{}),sheet:sheet??DEFAULT_SHEET,...(model.templateId==='organizer'?{sizingMode}:{})};
   }
   function remember(){
     past.push(snapshot());if(past.length>50)past.shift();future.length=0;
@@ -188,13 +230,19 @@ async function start(){
   function inputParam(key,raw,keepSliders=false){
     if(!editGroup){remember();editGroup=true;}
     const p=project();const draft={...p.draft,[key]:raw};
-    const {values,issues}=readDraft(p,draft);
-    if(issues.length){
+    const {values,issues,kerf,panelThickness}=readDraft(p,draft);
+    if(issues.some(issue=>issue.field!=='parts')){
       // A valid prefix of an out-of-range edit must not replace the prior result.
       const model=key==='cellWidth'||key==='cellDepth'?past.at(-1).model:p.model;
       session.change({model,draft});
     }
-    else session.change({model:generateProject(p.model.templateId,values,p.model.engineVersion),draft:null});
+    else if(p.model.templateId==='free'){
+      session.change({draft:null,kerf,panelThickness});
+    }
+    else {
+      const model=Object.keys(draft).every(key=>key==='kerf')?p.model:generateProject(p.model.templateId,values,p.model.engineVersion);
+      session.change({model,draft:null,kerf});
+    }
     render(true,keepSliders);
   }
   function selectPart(id){
@@ -211,7 +259,7 @@ async function start(){
     renderStatus();
   }
   function renderStatus(){
-    const message=!project().model.parts.length?'Добавьте первую панель':s.issues.length?'Черновик · проверьте параметры':s.mode==='layout'&&s.layoutError?'Уточните формат листа':'Студия готова к работе';
+    const message=!project().model.parts.length?'Добавьте первую панель':s.issues.length?'Черновик · проверьте параметры':s.layoutError&&(s.mode==='layout'||project().kerf>0)?'Проверьте параметры раскроя':'Студия готова к работе';
     textAt('#status',message);
   }
   function applyCamera(view,proj,style){
@@ -235,19 +283,22 @@ async function start(){
     slider.setAttribute('aria-valuetext',value);
     textAt('#disassembly-value',value);
   }
-  function setDisassembly(percent,animate=false){
+  function setDisassembly(percent,animate=false,mode=s.disassemblyMode){
     s.disassembly=percent;
-    const toggle=$('[data-action="exploded"]');
-    toggle.classList.toggle('active',percent>0);
-    toggle.setAttribute('aria-pressed',String(percent>0));
-    viewport.setExploded(percent/100,{animate});
+    s.disassemblyMode=mode;
+    for(const button of document.querySelectorAll('[data-disassembly-mode]')){
+      const active=percent>0 && button.dataset.disassemblyMode===mode;
+      button.classList.toggle('active',active);
+      button.setAttribute('aria-pressed',String(active));
+    }
+    viewport.setExploded(percent/100,{animate,mode});
   }
   $('#disassembly').addEventListener('input',e=>setDisassembly(e.target.valueAsNumber));
   async function openProject(next){
     if(!next)throw new Error('Проект больше не доступен в библиотеке.');
     await session.open(next);setSetting('last',next.id);
-    past.length=0;future.length=0;editGroup=false;s.selected=null;s.hidden.clear();s.sheetIndex=0;s.lidOpen=true;
-    setDisassembly(0);viewport.setView('iso');viewport.fit();drawing.fit();
+    past.length=0;future.length=0;editGroup=false;s.selected=null;s.hidden.clear();s.sheetIndex=0;s.lidOpen=true;s.panelLidOpen=false;
+    setDisassembly(0,false,$('[data-action="exploded-flat"]').hidden?'classic':'flat');viewport.setView('iso');viewport.fit();drawing.fit();
     if(dialogs.open())dialogs.close();$('#sidebar').classList.remove('open');
     render();mode('model');
   }
@@ -269,8 +320,9 @@ async function start(){
       }
       case 'toggle-lid': {
         const {model}=project();
-        s.lidOpen=!s.lidOpen;
-        viewport.setModel(s.lidOpen?openHingedBox(model):model);
+        if(model.templateId==='free')s.panelLidOpen=!s.panelLidOpen;
+        else s.lidOpen=!s.lidOpen;
+        viewport.setModel(displayModel(model));
         renderInspector();
         $('[data-action="toggle-lid"]').focus();
         break;
@@ -295,7 +347,11 @@ async function start(){
       case 'zoom-out':viewer().zoomBy(1/1.2);break;
       case 'fit':viewer().fit();break;
       case 'dimensions':s.dimensions=!s.dimensions;viewport.setDimensions(s.dimensions);drawing.setDimensions(s.dimensions);updateTools();break;
-      case 'exploded':setDisassembly(s.disassembly===0?100:0,true);break;
+      case 'exploded':
+      case 'exploded-flat':{
+        const mode=name==='exploded'?'classic':'flat';
+        setDisassembly(s.disassembly>0 && s.disassemblyMode===mode?0:100,true,mode);break;
+      }
       case 'expand':document.body.classList.toggle('expanded');$('[data-action="expand"]').setAttribute('aria-pressed',String(document.body.classList.contains('expanded')));break;
     }
   }
@@ -305,7 +361,6 @@ async function start(){
       if(b.dataset.action)await handleAction(b.dataset.action);
       else if(b.dataset.template)await openProject(createProject(b.dataset.template));
       else if(b.dataset.openProject)await openProject(await store.get(b.dataset.openProject));
-      else if(b.dataset.material){edit({material:b.dataset.material});dialogs.close();}
       else if(b.dataset.mode)mode(b.dataset.mode);
       else if(b.dataset.tool)setTool(b.dataset.tool);
       else if(b.dataset.part)selectPart(s.selected===b.dataset.part?null:b.dataset.part);
@@ -367,11 +422,57 @@ async function start(){
     if(dimension||e.target.id==='shelf-spacing')editGroup=false;
   });
   document.addEventListener('pointerdown',e=>{if(e.target.dataset.dimension||e.target.id==='shelf-spacing'||e.target!==document.activeElement)editGroup=false;});
+  function pastePanel(model) {
+    const {panels}=model.source;
+    let sequence=panels.length+1;
+    while (panels.some(panel=>panel.id==='panel-'+sequence)) sequence++;
+    const id='panel-'+sequence;
+    const copy={...copiedPanel,id,name:copiedPanel.name.slice(0,92)+' (копия)'};
+    const box=panelBox(copy), occupied=panels.map(panelBox);
+    let error;
+    for (const [axis,key] of ['x','y','z'].entries()) {
+      const end=Math.max(box.min[axis],...occupied.map(other=>other.max[axis]));
+      const start=Math.min(box.max[axis],...occupied.map(other=>other.min[axis]));
+      for (const position of [end+8,start-(box.max[axis]-box.min[axis])-8]) {
+        if (position<-5000 || position>5000) continue;
+        let updated;
+        try {
+          updated=buildPanelModel({...model.source,panels:[...panels,{...copy,[key]:position}]},model.engineVersion);
+        } catch (failure) {
+          error=failure;
+          continue;
+        }
+        edit({model:updated});
+        selectPart(id);
+        return;
+      }
+    }
+    throw error??new Error('Рядом со сборкой нет места для копии панели.');
+  }
   document.addEventListener('keydown',e=>{
     if(e.key==='Tab'||e.key==='Enter')editGroup=false;
     if(dialogs.open()||e.isComposing)return;
-    const cmd=e.ctrlKey||e.metaKey, typing=e.target.matches('input,textarea,select');
+    const cmd=e.ctrlKey||e.metaKey, typing=e.target.matches('input,textarea,select')||e.target.isContentEditable;
     const code=e.code;
+    const {model}=project();
+    if (cmd&&!typing&&!e.altKey&&!e.shiftKey&&model.templateId==='free'&&s.mode!=='layout') {
+      if (code==='KeyC'&&window.getSelection()?.isCollapsed) {
+        const panel=model.source.panels.find(panel=>panel.id===s.selected);
+        if (panel) {
+          e.preventDefault();
+          copiedPanel={...panel};
+          notify('Панель скопирована.');
+          return;
+        }
+      }
+      if (code==='KeyV'&&copiedPanel) {
+        e.preventDefault();
+        if (!e.repeat) {
+          try {pastePanel(model);} catch (error) {notify(error.message);}
+        }
+        return;
+      }
+    }
     let action;
     if(cmd&&code==='KeyS')action='save';
     else if(cmd&&code==='KeyZ')action=e.shiftKey?'redo':'undo';
