@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="55mm" viewBox="0 0 90 55">
+  <g id="CUT" fill="none" stroke="#000000" stroke-width="0.1">
+    <g data-part="91.1" data-copy="1">
+      <path data-contour="outer" d="M9 7.85 L5 7.85 L5 21.85 L12 21.85 L12 24.7 L18 24.7 L18 21.85 L25 21.85 L25 7.85 L21 7.85 L21 5 L9 5 Z"/>
+    </g>
+    <g data-part="90.1" data-copy="1">
+      <path data-contour="outer" d="M79 5 L29 5 L29 23 L79 23 Z"/>
+      <path data-contour="hole" d="M38.95 15.55 L38.95 12.45 L45.05 12.45 L45.05 15.55 Z"/>
+      <path data-contour="hole" d="M56.95 12.45 L69.05 12.45 L69.05 15.55 L56.95 15.55 Z"/>
+    </g>
+    <g data-part="09.1" data-copy="1">
+      <path data-contour="outer" d="M5 39.7 L14.556349 39.7 L14.556349 30.7 L13.617638 30.7 L13.156854 30.099495 L12.167262 29.340154 L11.014857 28.862812 L9.778175 28.7 L8.541492 28.862812 L7.389087 29.340154 L6.399495 30.099495 L5.938711 30.7 L5 30.7 Z"/>
+      <path data-contour="hole" d="M12.550175 33.2 L12.550175 37.2 L7.006175 37.2 L7.006175 33.2 L8.266175 33.6 L9.778175 35.5 L11.290175 33.6 Z"/>
+    </g>
+    <g data-part="10.1" data-copy="1">
+      <path data-contour="outer" d="M18.556349 28.7 L18.556349 37.7 L34.556349 37.7 L34.556349 28.7 Z"/>
+      <path data-contour="hole" d="M30.956349 31.2 L30.956349 35.2 L22.156349 35.2 L22.156349 31.2 L24.156349 31.6 L26.556349 33.5 L28.956349 31.6 Z"/>
+    </g>
+    <g data-part="12.1" data-copy="1">
+      <path data-contour="outer" d="M44.099626 32.395518 L45.63036 28.7 L38.556349 28.7 L40.087083 32.395518 Z"/>
+    </g>
+    <g data-part="12.2" data-copy="1">
+      <path data-contour="outer" d="M55.173637 32.395518 L56.704371 28.7 L49.63036 28.7 L51.161094 32.395518 Z"/>
+    </g>
+    <g data-part="12.3" data-copy="1">
+      <path data-contour="outer" d="M66.247648 32.395518 L67.778382 28.7 L60.704371 28.7 L62.235105 32.395518 Z"/>
+    </g>
+  </g>
+</svg>

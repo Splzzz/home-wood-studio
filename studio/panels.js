@@ -21,10 +21,17 @@ export function detailCount(n) {
   return n+' '+unit;
 }
 const previews = new Map();
+import roseThumb from './rose-thumb.js';
+export const roseCard={id:'rose',name:'Роза ветров',description:'Домик-конструктор · 75 деталей · фанера 3 мм'};
 export function templateCards(host, templates, active, descriptions=false) {
   host.replaceChildren();
-  for(const item of templates){
+  for(const item of descriptions?templates:[...templates,roseCard]){
     const button=document.createElement('button');
+    if(item.id==='rose'){
+      button.className='template-card';button.dataset.action='rose';
+      button.innerHTML='<img style="width:100%;height:82px;object-fit:contain" alt="" src="'+roseThumb+'"><span class="card-label">Роза ветров</span>'+(descriptions?'<small>'+item.description+'</small>':'');
+      host.append(button);continue;
+    }
     button.className='template-card'+(item.id===active?' active':'');
     button.dataset.template=item.id;
     button.title='Создать проект — '+item.name;

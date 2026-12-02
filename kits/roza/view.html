@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Роза ветров · Home Wood Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1400px;font:16px "Segoe UI",sans-serif;background:#eeeae1;color:#203e37;padding:20px}
+main{display:grid;grid-template-columns:320px 1fr;border-radius:22px;overflow:hidden;background:white}
+aside{background:#183e37;color:white;padding:26px}b{letter-spacing:.09em;color:#f1cb89;font-size:13px}h1{font:36px Georgia;margin:14px 0}
+hr{border:0;border-top:1px solid #598176;margin:26px 0}label,output{display:block}p{line-height:1.55}
+input{width:100%;accent-color:#efba6d;margin:9px 0 15px;cursor:pointer}canvas{display:block;width:100%;height:calc(100vh - 40px);min-height:620px;touch-action:none;cursor:grab}
+button{padding:9px 12px;border-radius:9px;background:#fff6e6;color:#173b32;border:none;cursor:pointer;margin:4px 2px;font:inherit}
+section{min-width:0}output{min-height:30px;font-weight:650}small{color:#dcf3ed}
+@media(max-width:740px){body{padding:5px}main{display:flex;flex-direction:column-reverse}canvas{min-height:0;height:50svh}aside{padding:15px}h1{font-size:25px;margin:4px 0}hr{margin:10px 0}p{margin:8px 0}}
+</style>
+<main><aside><b>HOME WOOD STUDIO &nbsp; / &nbsp; 1.1.0</b>
+<h1>Роза ветров</h1><small>114 × 85 × 166 мм · фанера 3 мм</small><hr>
+<label for="step">Сборка</label><output id="nameplate" aria-live="polite"></output>
+<input id="step" type="range" min="1" max="24" value="24">
+<label for="pull">Отодвинуть одну деталь</label><input id="pull" type="range" value="0" min="0" max="100" disabled>
+<label for="size">Масштаб</label><input id="size" type="range" value="100" min="55" max="200">
+<div><button id="front">Спереди</button><button id="side">Сбоку</button><button id="all">Весь дом</button></div>
+<p>Поверни дом пальцем или мышью. Можно выбрать картинку клавишей Tab и нажимать стрелки.</p>
+<small>Номер шага совпадает с номером детали. При выносе показан один экземпляр, на шаге 12 — столбик из трёх слоёв. Места склейки смотри в инструкции.</small></aside>
+<section><canvas tabindex="0" id="cv" aria-label="Объёмный макет. Стрелки поворачивают вид."></canvas></section></main>
+<script>
+/*DATA*/
+let az=35,el=15,pending=false;
+const mesh=prepare(model),buffers=[],ctx=cv.getContext('2d');
+let timer,lastStep;
+function draw(fast=false){
+ pending=false;
+ let s=+step.value,show=s<24;
+ if(lastStep!==s){lastStep=s;
+ nameplate.textContent=show?String(s).padStart(2,'0')+' · '+model.shapes[s].name+' × '+model.items.filter(t=>t.i===s).length:'Готово · 75 деталей';
+ step.setAttribute('aria-valuetext',nameplate.textContent);
+ pull.disabled=!show;
+ }
+ const f=Math.min(fast?1.25:2,(fast?820:1400)/Math.max(cv.clientWidth,cv.clientHeight));
+ const w=Math.max(1,Math.floor(cv.clientWidth*f)),h=Math.max(1,Math.floor(cv.clientHeight*f));
+ if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h}
+ let buf=buffers[+fast];
+ if(!buf||buf.image.width!==w||buf.image.height!==h)buf=buffers[+fast]=surface(w,h);
+ live(mesh,buf,s,az,el,show?pull.value*views[s][2]/100:0,size.value/100,fast);
+ ctx.putImageData(buf.image,0,0);
+}
+function invalidate(){
+ clearTimeout(timer);
+ if(!pending){requestAnimationFrame(()=>{draw(true);timer=setTimeout(()=>draw(),130)});pending=true}
+}
+function orient(a,b){az=a;el=Math.max(-88,Math.min(88,b));invalidate()}
+step.oninput=()=>{pull.value=0;size.value=100;orient(...(views[step.value]||[35,15]))};
+front.onclick=()=>orient(0,0);side.onclick=()=>orient(90,0);
+all.onclick=()=>{step.value=24;step.oninput()};
+pull.oninput=size.oninput=invalidate;
+cv.onpointerdown=e=>cv.setPointerCapture(e.pointerId);
+cv.onpointermove=e=>{if(cv.hasPointerCapture(e.pointerId))orient(az-e.movementX*.45,el+e.movementY*.45)};
+cv.onkeydown=e=>{let t={ArrowLeft:[10,0],ArrowRight:[-10,0],ArrowUp:[0,10],ArrowDown:[0,-10]}[e.key];if(t){e.preventDefault();orient(az+t[0],el+t[1])}};
+window.onresize=invalidate;
+draw();
+</script></html>
