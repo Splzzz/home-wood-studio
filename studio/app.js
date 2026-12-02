@@ -340,6 +340,11 @@ async function start(){
         if(model.templateId==='phone-stand')edit({model:generateProject(model.templateId,model.params)});
         break;
       }
+      case 'upgrade-gift-bag': {
+        const {model}=project();
+        if(model.templateId==='gift-bag')edit({model:generateProject(model.templateId,model.params)});
+        break;
+      }
       case 'menu':$('#sidebar').classList.toggle('open');break;
       case 'studio':mode('model');break;
       case 'tree-toggle':s.collapsed=!s.collapsed;renderTree();break;

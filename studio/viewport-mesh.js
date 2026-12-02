@@ -304,13 +304,13 @@ function planDisassembly(scene) {
   const lift=box.max[2]-box.min[2]+Math.max(...parts.map(part=>part.box.max[2]-part.box.min[2]))+2*flatGap;
   const stagingTop=box.min[2]+lift+Math.max(...parts.map(part=>part.thickness));
   const staged=[];
-  const candidates=new Map(parts.map(part=>[part,exitDirections.map(direction=>{
+  const candidates=new Map(parts.map(part=>[part,[...exitDirections,part.frame.n,part.frame.n.map(value=>-value)].map(direction=>{
     const reach=direction.map((sign,i)=>sign?
-      (sign>0?box.max[i]-part.box.min[i]:part.box.max[i]-box.min[i])+flatGap:Infinity);
+      ((sign>0?box.max[i]-part.box.min[i]:part.box.max[i]-box.min[i])+flatGap)/Math.abs(sign):Infinity);
     const distance=Math.min(...reach),axis=reach.indexOf(distance);
     const delta=direction.map(sign=>sign*distance);
     const end=delta.map((value,i)=>value+part.pivot[i]);
-    return {axis,sign:direction[axis],end,delta,blocked:new Map()};
+    return {axis,sign:Math.sign(direction[axis]),end,delta,blocked:new Map()};
   })]));
   let fallback=0,total=0;
   while (parts.length) {

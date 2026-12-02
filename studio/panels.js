@@ -1,5 +1,6 @@
-import {DIMENSION_LIMITS, FOUR_SHELF_ENGINE_VERSION, FRAMED_LID_ENGINE_VERSION, JOINED_PHONE_ENGINE_VERSION, HINGED_BOX_ENGINE_VERSION, LEGACY_HINGED_BOX_ENGINE_VERSION, STRAIGHT_SEAM_ENGINE_VERSION, SLOTTED_LID_ENGINE_VERSION, SHELF_COUNT, organizerCellSize, shelfSpacingRange, TEMPLATES, generateProject} from '../geometry/engine.js';
+import {DIMENSION_LIMITS, FOUR_SHELF_ENGINE_VERSION, FRAMED_LID_ENGINE_VERSION, INSERTED_RAIL_ENGINE_VERSION, JOINED_PHONE_ENGINE_VERSION, HINGED_BOX_ENGINE_VERSION, LEGACY_HINGED_BOX_ENGINE_VERSION, STRAIGHT_SEAM_ENGINE_VERSION, SLOTTED_LID_ENGINE_VERSION, SHELF_COUNT, organizerCellSize, shelfSpacingRange, TEMPLATES, generateProject} from '../geometry/engine.js';
 import {icon} from './icons.js';
+import {LEGACY_GIFT_BAG_ENGINE_VERSION} from '../geometry/engine.js';
 import {renderThumbnail} from './viewport.js';
 import {jointContacts,jointPanels,panelInterior,panelPairKey} from '../geometry/panels.js';
 
@@ -13,7 +14,7 @@ export const materials = {
   cardboard:['Картон','Листовой картон'], acrylic:['Акрил','Листовой пластик'],
 };
 const shortNames = {'organizer':'Органайзер','open-box':'Открытый короб','lidded-box':'Шкатулка','hinged-box':'Откидная шкатулка','tray':'Поднос','pencil-cup':'Карандашница',
-  'sliding-lid-box':'Сдвижная крышка','phone-stand':'Подставка','display-shelf':'Витрина','drawer-cabinet':'Мини-комод'};
+  'sliding-lid-box':'Сдвижная крышка','phone-stand':'Подставка','display-shelf':'Витрина','gift-bag':'Подарочная сумка','drawer-cabinet':'Мини-комод'};
 export function detailCount(n) {
   const last=n%10, teen=n%100;
   const unit=teen>=11 && teen<=14 ? 'деталей' : last===1 ? 'деталь' : last>=2 && last<=4 ? 'детали' : 'деталей';
@@ -116,6 +117,18 @@ function boxInterior(model, invalid) {
   }
   const {width,depth,height,thickness}=params;
   const bottom=parts.find(part=>part.id==='bottom');
+  if (templateId==='gift-bag') {
+    const front=parts.find(part=>part.id==='front');
+    const side=parts.find(part=>part.id==='left');
+    const bodyHeight=side.height-bottom.thickness;
+    const innerWidth=width-4*thickness;
+    const bottomDepth=depth-thickness-front.frame.origin[1];
+    const topDepth=bottomDepth-bodyHeight*front.frame.v[1]/front.frame.v[2];
+    const liters=innerWidth*(bottomDepth+topDepth)/2*bodyHeight/1e6;
+    return groupInterior(detailLine('Ширина × высота',[innerWidth,bodyHeight].map(number).join(' × ')+' мм')+
+      detailLine('Глубина у дна / вверху',[bottomDepth,topDepth].map(number).join(' / ')+' мм')+
+      detailLine('Расчётный объём',(liters<0.01?'меньше 0,01':number(liters))+' л'));
+  }
   if (!bottom) return groupInterior(detailLine('Ш × Г × В','—')+detailLine('Расчётный объём','—')+
     '<p class="section-subtle">'+(templateId==='free'?'Нужны дно и четыре стенки.':'У макета нет корпуса с внутренним объёмом.')+'</p>');
   const lid=parts.find(part=>part.id==='lid-insert') ??
@@ -186,18 +199,27 @@ export function inspector({project,selected,mode,issues,layout,layoutError,sheet
   } else if (!free) {
     const framedLid=model.engineVersion===FRAMED_LID_ENGINE_VERSION;
     const slottedLid=model.engineVersion===SLOTTED_LID_ENGINE_VERSION;
-    const updateLid=model.templateId==='sliding-lid-box'&&!slottedLid
-      ? '<button class="textbtn inline-action" data-action="upgrade-lid-frame">Обновить крепление рамки</button>' : '';
-    const lidConnection=slottedLid?'Шипы рамки, пазы в боковинах':framedLid?'Цельная рамка и внутренняя опора':'Шипы и клеевые направляющие';
+    const insertedRails=model.engineVersion===INSERTED_RAIL_ENGINE_VERSION;
+    const updateLid=model.templateId==='sliding-lid-box'&&!insertedRails
+      ? '<button class="textbtn inline-action" data-action="upgrade-lid-frame">Установить вставные направляющие</button>' : '';
+    const lidConnection=insertedRails?'Вставные направляющие и рамка на шипах':
+      slottedLid?'Шипы рамки, пазы в боковинах':framedLid?'Цельная рамка и внутренняя опора':'Шипы и клеевые направляющие';
     const joinedPhone=model.engineVersion===JOINED_PHONE_ENGINE_VERSION;
     const phoneAssembly=model.templateId==='phone-stand'
       ? joinedPhone
         ? '<p class="section-subtle">Вставьте спинку и поперечину шипами в одну боковину, затем установите вторую боковину.</p>'
         : '<button class="textbtn inline-action" data-action="upgrade-phone-joints">Добавить шиповые соединения</button>'
       : '';
+    const oldBag=model.engineVersion===LEGACY_GIFT_BAG_ENGINE_VERSION;
+    const bagControl=model.templateId==='gift-bag'
+      ? oldBag
+        ? '<button class="textbtn inline-action" data-action="upgrade-gift-bag">Обновить крепления и форму</button>'
+        : '<p class="section-subtle">Для снятия передней панели прижмите язычки к нижнему краю пазов и потяните панель на себя.</p>'
+      : '';
     const connection=({'sliding-lid-box':lidConnection,'phone-stand':joinedPhone?'Шипы в сквозных пазах':'Клеевые стыки',
       'display-shelf':'Шипы в боковинах','drawer-cabinet':'Клеевой корпус, шиповые ящики',
-      'hinged-box':'Выступы створок в отверстиях стенок'})[model.templateId]??'Прямой шип';
+      'hinged-box':'Выступы створок в отверстиях стенок',
+      'gift-bag':oldBag?'Съёмная передняя панель на четырёх шипах':'Съёмная передняя панель на четырёх защёлках'})[model.templateId]??'Прямой шип';
     const hingedControl=model.templateId==='hinged-box'
       ? '<label class="field-row"><span>Количество створок</span><select id="leaf-count" class="numberbox">'+
         '<option value="1"'+(params.leaves===1?' selected':'')+'>Одна</option>'+
@@ -225,7 +247,7 @@ export function inspector({project,selected,mode,issues,layout,layoutError,sheet
         '<input id="shelf-spacing" type="range" aria-label="Расстояние между полками, мм" aria-valuetext="'+display+'" min="'+min+'" max="'+max+'" step="0.1" value="'+spacing+'"'+(issues.length?' disabled':'')+'>'+
         '<output for="shelf-spacing">'+display+'</output></label>';
     }
-    html+=group('Конструкция',detailLine('Соединение',connection)+detailLine('Деталей в сборке',model.parts.length)+updateLid+phoneAssembly+shelfControl+hingedControl);
+    html+=group('Конструкция',detailLine('Соединение',connection)+detailLine('Деталей в сборке',model.parts.length)+updateLid+phoneAssembly+shelfControl+hingedControl+bagControl);
   }
   if(part) html+=group('Выбранная деталь','<strong class="item-title">'+escapeHTML(part.name)+'</strong>'+detailLine('Контур',number(part.width)+' × '+number(part.height)+' мм')+detailLine('Отверстия',part.holes.length));
   const ok=!issues.length;

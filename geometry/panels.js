@@ -1,4 +1,4 @@
-import {lidFrame,SLIDING_LID_PLAY,slidingLidTabs,slidingSlotEdges,slidingTopTeeth,toWorld,validateGeometry} from './engine.js';
+import {insertSlidingRail,lidFrame,SLIDING_LID_PLAY,slidingLidTabs,slidingSlotEdges,slidingTopTeeth,toWorld,validateGeometry} from './engine.js';
 
 /** Free assemblies use the minimum world corner for placement in all three planes. */
 export const LEGACY_PANEL_VERSION = '2.0.0';
@@ -12,7 +12,8 @@ export const SLOTTED_BODY_LID_VERSION = '2.7.0';
 export const ADJUSTABLE_HINGES_VERSION = '2.8.0';
 export const MIRRORED_HINGES_VERSION = '2.9.0';
 export const CLEARANCE_HINGES_VERSION = '2.10.0';
-export const PANEL_VERSIONS = Object.freeze([LEGACY_PANEL_VERSION,PANEL_VERSION,CORNER_PANEL_VERSION,EDGE_PANEL_VERSION,LID_PANEL_VERSION,LID_MECHANISMS_VERSION,BODY_LID_VERSION,SLOTTED_BODY_LID_VERSION,ADJUSTABLE_HINGES_VERSION,MIRRORED_HINGES_VERSION,CLEARANCE_HINGES_VERSION]);
+export const INSERTED_RAIL_PANEL_VERSION = '2.11.0';
+export const PANEL_VERSIONS = Object.freeze([LEGACY_PANEL_VERSION,PANEL_VERSION,CORNER_PANEL_VERSION,EDGE_PANEL_VERSION,LID_PANEL_VERSION,LID_MECHANISMS_VERSION,BODY_LID_VERSION,SLOTTED_BODY_LID_VERSION,ADJUSTABLE_HINGES_VERSION,MIRRORED_HINGES_VERSION,CLEARANCE_HINGES_VERSION,INSERTED_RAIL_PANEL_VERSION]);
 const planes = {
   XY: {u:[1,0,0], v:[0,1,0], n:[0,0,1]},
   XZ: {u:[1,0,0], v:[0,0,1], n:[0,-1,0]},
@@ -733,11 +734,11 @@ function topSpan(part,rim) {
   return span;
 }
 
-function slottedBodySliding(left,right,rear,x,y,width,depth,z,t) {
+function slottedBodySliding(left,right,rear,x,y,width,depth,z,t,insertRails) {
   const side=left.thickness, play=SLIDING_LID_PLAY;
   requireValue(Math.abs(side-right.thickness)<EPS && width>5*t && depth>7*t,
     'Для рамки нужны боковины одинаковой толщины и корпус достаточного размера.');
-  const floor=.2, ceiling=floor+t+play, top=ceiling+t;
+  const floor=insertRails?t+.2:.2, ceiling=floor+t+play, top=ceiling+(insertRails?0:t);
   const rearFace=depth-rear.thickness;
   const extents=[left,right].map(wall=>{
     const [a,b]=topSpan(wall,z-wall.frame.origin[2]).map(u=>u+wall.frame.origin[1]-y);
@@ -745,13 +746,13 @@ function slottedBodySliding(left,right,rear,x,y,width,depth,z,t) {
   });
   const start=Math.max(...extents.map(([a])=>a));
   const end=Math.min(...extents.map(([,b])=>b));
-  const stop=Math.min(depth-2*t,end-t);
-  requireValue(stop-start>4*t,'Для прорезей и трёх шипов нужна более длинная общая кромка боковин.');
+  const stop=insertRails?rearFace:Math.min(depth-2*t,end-t);
+  requireValue((insertRails?end:stop)-start>4*t,'Для прорезей и трёх шипов нужна более длинная общая кромка боковин.');
   const tabs=slidingLidTabs(start,end-start), teeth=slidingTopTeeth(tabs,top,t);
   for(const [i,wall] of [left,right].entries()) {
     const [a,b]=extents[i];
     const slot=slidingSlotEdges(a,a,stop,floor,ceiling).reverse();
-    const profile=[[a,0],...slot,[a,top],...teeth,[b,top],[b,0]];
+    const profile=[[a,0],...(insertRails?[]:slot),[a,top],...teeth,[b,top],[b,0]];
     extendRim(wall,profile.map(([u,v])=>[u+y-wall.frame.origin[1],v+z-wall.frame.origin[2]]));
   }
   const rim=z-rear.frame.origin[2], [ra,rb]=topSpan(rear,rim);
@@ -759,13 +760,18 @@ function slottedBodySliding(left,right,rear,x,y,width,depth,z,t) {
   requireValue(ra<=min+side+EPS && rb>=max-side-EPS,
     'Для рамки нужна непрерывная верхняя кромка задней стенки между боковинами.');
   extendRim(rear,[[ra,rim],[ra,rim+top],[rb,rim+top],[rb,rim]]);
-  const frame=lidFrame(width,depth,top+t,t,tabs,side);
+  const frameRim=insertRails?Math.max(2.2*t,side+2*play):2.2*t;
+  if(insertRails) requireValue(width>2*(side+1.5*t) && width>2*frameRim && depth>frameRim+Math.max(2*t,Math.min(18,depth*.16)),
+    'Для двух направляющих и рамки нужен более широкий корпус.');
+  const frame=lidFrame(width,depth,top+t,t,tabs,side,frameRim);
   frame.id='case-lid-frame';
   frame.frame.origin=[x,y,z+top];
-  const w=width-2*play,d=stop-play;
+  const clearance=play+(insertRails?side:0), w=width-2*clearance,d=stop-play;
   const lid={id:'case-lid',name:'Крышка',width:w,height:d,thickness:t,
-    frame:partFrame('XY',[x+play,y,z+floor]),outline:[[0,0],[w,0],[w,d],[0,d]],holes:[]};
-  return [lid,frame];
+    frame:partFrame('XY',[x+clearance,y,z+floor]),outline:[[0,0],[w,0],[w,d],[0,d]],holes:[]};
+  const rails=insertRails?[left,right].map((wall,i)=>insertSlidingRail(
+    wall,tabs.map(([a,b])=>[y+a,y+b]),z+floor,t,i===1,'case-rail-'+(i?'right':'left'))):[];
+  return [lid,frame,...rails];
 }
 
 function buildBodyLid(source,version) {
@@ -832,7 +838,7 @@ function buildBodyLid(source,version) {
     return {...model,engineVersion:version};
   }
   const sliding=version===BODY_LID_VERSION?bodySliding:slottedBodySliding;
-  const additions=lid.type==='sliding'?sliding(...supports,x,y,right-x,back-y,z,lid.thickness):
+  const additions=lid.type==='sliding'?sliding(...supports,x,y,right-x,back-y,z,lid.thickness,version===INSERTED_RAIL_PANEL_VERSION):
     [MIRRORED_HINGES_VERSION,CLEARANCE_HINGES_VERSION].includes(version)?fittedBodyHinges(base,panels,...supports,x,y,right,back,z,lid,version):
     bodyHinges(...supports,x,y,right,back,z,lid);
   const parts=[...base.parts,...additions];
@@ -854,7 +860,15 @@ export function openPanelLid(model) {
     if (!leaves.has(part.id)) return part;
     const {origin}=part.frame;
     const [x,y,z]=origin;
-    if (lid.type==='sliding') return {...part,frame:{...part.frame,origin:[x,y-part.height*.65,z]}};
+    if (lid.type==='sliding') {
+      let travel=part.height*.65;
+      if(model.engineVersion===INSERTED_RAIL_PANEL_VERSION && lid.mount==='body-frame') {
+        const rail=model.parts.find(item=>item.id==='case-rail-left');
+        const supportedTravel=y+part.height-rail.frame.origin[1]-rail.height*.25;
+        travel=Math.min(travel,supportedTravel);
+      }
+      return {...part,frame:{...part.frame,origin:[x,y-travel,z]}};
+    }
     if (['pivots','body-pivots'].includes(lid.mount)) {
       const angle=85*Math.PI/180, c=Math.cos(angle), s=Math.sin(angle);
       const fitted=[MIRRORED_HINGES_VERSION,CLEARANCE_HINGES_VERSION].includes(model.engineVersion) && lid.mount==='body-pivots';
@@ -873,7 +887,7 @@ export function openPanelLid(model) {
 
 export function buildPanelModel(source={panels:[],joints:[]},version=PANEL_VERSION) {
   requireValue(PANEL_VERSIONS.includes(version),'Версия генератора панелей не поддерживается.');
-  if ([BODY_LID_VERSION,SLOTTED_BODY_LID_VERSION,ADJUSTABLE_HINGES_VERSION,MIRRORED_HINGES_VERSION,CLEARANCE_HINGES_VERSION].includes(version)) {
+  if ([BODY_LID_VERSION,SLOTTED_BODY_LID_VERSION,ADJUSTABLE_HINGES_VERSION,MIRRORED_HINGES_VERSION,CLEARANCE_HINGES_VERSION,INSERTED_RAIL_PANEL_VERSION].includes(version)) {
     if (exactKeys(source,['panels','joints','lid'])) return buildBodyLid(source,version);
     return {...buildPanelModel(source,EDGE_PANEL_VERSION),engineVersion:version};
   }
