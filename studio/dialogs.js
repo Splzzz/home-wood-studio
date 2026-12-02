@@ -2,7 +2,7 @@ import {createProject,duplicateProject,importProjectFile,projectFilename,seriali
 import {validateGeometry,validateLayout} from '../geometry/engine.js';
 import {exportSVG,exportDXF,exportPartSVG,exportPartDXF,exportCSV,exportAssembly,hasAssemblyDiagram} from '../geometry/export.js';
 import {icon} from './icons.js';
-import {$,escapeHTML as esc,CATALOG_TEMPLATES,number,kerfNumber,materials,option,templateCards,detailLine} from './panels.js';
+import {$,escapeHTML as esc,roseCard,CATALOG_TEMPLATES,number,kerfNumber,materials,option,templateCards,detailLine} from './panels.js';
 import {zipFiles} from './archive.js';
 import {readCostRates} from './cost-rates.js';
 import {exportCostReport} from './cost.js';
@@ -43,7 +43,7 @@ export function installDialogs(ctx){
   const error=msg=>{let el=$('.dialog-error',body);if(!el){el=document.createElement('p');el.className='field-error dialog-error';el.setAttribute('role','alert');body.prepend(el);}el.textContent=msg;};
   function catalog(isNew=false){
     open('catalog',isNew?'Новый проект':'Каталог шаблонов','<p class="dialog-description">Выберите конструкцию для нового проекта. Текущий проект сохраняется в библиотеке.</p>'+option('data-action="new-free"','Пустой проект','Сборка из прямоугольных панелей с заданными размерами и стыками.','plus')+input('catalog-search','Поиск шаблона','','search','autocomplete="off"')+'<div class="catalog-list"></div>',true);
-    const render=()=>{const query=$('#catalog-search').value.trim().toLocaleLowerCase('ru');const items=CATALOG_TEMPLATES.filter(t=>(t.name+' '+t.description).toLocaleLowerCase('ru').includes(query));templateCards($('.catalog-list',body),items,null,true);if(!items.length)$('.catalog-list',body).textContent='Подходящих шаблонов нет. Измените запрос.';};
+    const render=()=>{const query=$('#catalog-search').value.trim().toLocaleLowerCase('ru');const items=[roseCard,...CATALOG_TEMPLATES].filter(t=>(t.name+' '+t.description).toLocaleLowerCase('ru').includes(query));templateCards($('.catalog-list',body),items,null,true);if(!items.length)$('.catalog-list',body).textContent='Подходящих шаблонов нет. Измените запрос.';};
     render();$('#catalog-search').addEventListener('input',render);
   }
   async function projects(){

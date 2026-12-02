@@ -304,6 +304,11 @@ async function start(){
   }
   const viewer=()=>s.mode==='model'?viewport:drawing;
   async function handleAction(name){
+    if(name==='rose'){
+      const {openRose}=await import('./rose.js');
+      if(dialogs.open())dialogs.close();
+      return openRose();
+    }
     if(name!=='menu')$('#sidebar').classList.remove('open');
     if(await dialogs.action(name))return;
     switch(name){
