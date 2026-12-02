@@ -28,7 +28,12 @@ for name in ['Роза ветров — сборка','Роза ветров']:
     docs.append(ids)
 module('rose-docs',dict(chunks=chunks,docs=docs))
 from PIL import Image
-Image.open(out/'Домик.png').resize((142,164),1).save(tmp/'thumb.png')
+rgb=np.asarray(Image.open(out/'Домик.png').convert('RGB'),dtype=np.float32)
+# У светлой фанеры синий канал не выше 182. Восстанавливаем прозрачность сглаженных краёв на белом фоне.
+alpha=np.clip((255-rgb[:,:,2])/73,0,1)
+unmatted=255-(255-rgb)/np.where(alpha>0,alpha,1)[:,:,None]
+rgba=np.dstack((np.clip(unmatted,0,255),alpha*255)).round().astype(np.uint8)
+Image.fromarray(rgba).resize((142,164),Image.Resampling.LANCZOS).save(tmp/'thumb.png')
 Path('studio/rose-thumb.js').write_text('export default "data:image/png;base64,'+base64.b64encode((tmp/'thumb.png').read_bytes()).decode()+'"')
 script=(out/'Модель.html').read_text('utf8').split('<script>')[1].split('</script>')[0]
 Path('studio/rose-view.js').write_text('export function init(window){ const {step,size,all,side,front,pull,nameplate,cv}=window;\n'+script+'\n}',encoding='utf8')
