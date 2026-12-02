@@ -1,4 +1,4 @@
-import {ADJUSTABLE_HINGES_VERSION,buildPanelModel,BODY_LID_VERSION,CLEARANCE_HINGES_VERSION,CORNER_PANEL_VERSION,EDGE_PANEL_VERSION,LID_MECHANISMS_VERSION,LID_PANEL_VERSION,MIRRORED_HINGES_VERSION,SLOTTED_BODY_LID_VERSION,cornerSide,edgeContact,jointContacts,jointPanels,keepContactMarks,panelPairKey,thicknessAxis} from '../geometry/panels.js';
+import {ADJUSTABLE_HINGES_VERSION,buildPanelModel,BODY_LID_VERSION,CLEARANCE_HINGES_VERSION,CORNER_PANEL_VERSION,EDGE_PANEL_VERSION,INSERTED_RAIL_PANEL_VERSION,LID_MECHANISMS_VERSION,LID_PANEL_VERSION,MIRRORED_HINGES_VERSION,SLOTTED_BODY_LID_VERSION,cornerSide,edgeContact,jointContacts,jointPanels,keepContactMarks,panelPairKey,thicknessAxis} from '../geometry/panels.js';
 import {$,escapeHTML as esc} from './panels.js';
 import {createViewport} from './viewport.js';
 import {contourPath} from './drawing.js';
@@ -7,7 +7,7 @@ import {connectPanelJoints} from '../geometry/panels.js';
 const dimensions=[['width','Ширина панели',1,2400],['height','Вторая сторона',1,2400],['thickness','Толщина',1,25]];
 const coordinates=['x','y','z'].map(key=>[key,key.toUpperCase(),-5000,5000]);
 const planeNames={XY:'XY · горизонтальная',XZ:'XZ · фронтальная',YZ:'YZ · боковая'};
-const bodyLidVersions=[BODY_LID_VERSION,SLOTTED_BODY_LID_VERSION,ADJUSTABLE_HINGES_VERSION,MIRRORED_HINGES_VERSION,CLEARANCE_HINGES_VERSION];
+const bodyLidVersions=[BODY_LID_VERSION,SLOTTED_BODY_LID_VERSION,ADJUSTABLE_HINGES_VERSION,MIRRORED_HINGES_VERSION,CLEARANCE_HINGES_VERSION,INSERTED_RAIL_PANEL_VERSION];
 
 export function showLidEditor({ctx,open,close,error}) {
   const {model}=ctx.project();
@@ -45,7 +45,7 @@ export function showLidEditor({ctx,open,close,error}) {
     $('#lid-note').textContent=({
       pivots:'Створки открываются вбок. Опоры с круглыми отверстиями крепятся снаружи к передней и задней стенкам.',
       'body-pivots':'Проушины с отверстиями вырезаются вместе с передней и задней стенками. Створки открываются вбок.',
-      'body-frame':'Крышка скользит в прорезях боковин. Рамка садится на три шипа каждой боковины, как в готовом шаблоне.',
+      'body-frame':'Вставьте зубцы нижних направляющих в три сквозных паза каждой боковины изнутри. Крышка лежит на направляющих, рамка садится на верхние шипы стенок.',
     })[mount.value]??(input.value==='hinged'?'Створки открываются назад. Отверстия размечаются по выбранным накладным петлям.':
       'Крышка выдвигается вперёд по накладным направляющим с верхними планками.');
     updatePositions();
@@ -54,7 +54,7 @@ export function showLidEditor({ctx,open,close,error}) {
     const hinged=input.value==='hinged';
     mount.innerHTML=hinged?'<option value="body-pivots">Проушины в стенках (без клея)</option>'+
       '<option value="pivots">Накладные опоры (под клей)</option><option value="external">Накладные петли</option>':
-      '<option value="body-frame">Прорези в стенках и рамка (без клея)</option>'+
+      '<option value="body-frame">Вставные направляющие и рамка</option>'+
       '<option value="external">Накладные планки (под клей)</option>';
     mount.value=mountByType[input.value];
     count.disabled=$('#lid-count-field').hidden=!hinged;
@@ -67,7 +67,7 @@ export function showLidEditor({ctx,open,close,error}) {
   function apply(next) {
     try {
       const source={panels,joints,...(next?{lid:next}:{})};
-      ctx.edit({model:buildPanelModel(source,CLEARANCE_HINGES_VERSION)});
+      ctx.edit({model:buildPanelModel(source,source.lid?.mount==='body-frame'?INSERTED_RAIL_PANEL_VERSION:CLEARANCE_HINGES_VERSION)});
       if (next) ctx.selectPart('case-lid');
       close();
       $('[data-action="edit-lid"]')?.focus();

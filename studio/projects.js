@@ -1,4 +1,4 @@
-import {ENGINE_VERSION, HINGED_BOX_ENGINE_VERSIONS, SLOTTED_LID_ENGINE_VERSION, SUPPORTED_ENGINE_VERSIONS, VARIABLE_SHELF_ENGINE_VERSION, SHELF_SPACING_ENGINE_VERSION, PROJECT_VERSION, TEMPLATES, generateProject, validateGeometry, validateParams} from '../geometry/engine.js';
+import {ENGINE_VERSION, HINGED_BOX_ENGINE_VERSIONS, INSERTED_RAIL_ENGINE_VERSION, SLOTTED_LID_ENGINE_VERSION, SUPPORTED_ENGINE_VERSIONS, VARIABLE_SHELF_ENGINE_VERSION, SHELF_SPACING_ENGINE_VERSION, PROJECT_VERSION, TEMPLATES, generateProject, validateGeometry, validateParams} from '../geometry/engine.js';
 import {buildPanelModel,PANEL_VERSIONS} from '../geometry/panels.js';
 
 const DATABASE = 'home-wood-studio';
@@ -78,7 +78,7 @@ function inspectModel(model) {
   // A locating tab or a finger recess adds four points to a full wall contour.
   let ringLimit = 256;
   if (model.engineVersion===ENGINE_VERSION && model.templateId==='lidded-box') ringLimit=260;
-  if (model.engineVersion===SLOTTED_LID_ENGINE_VERSION) ringLimit=276;
+  if ([SLOTTED_LID_ENGINE_VERSION,INSERTED_RAIL_ENGINE_VERSION].includes(model.engineVersion)) ringLimit=276;
   if (hinged) ringLimit=286;
   const vertexLimit = model.templateId==='drawer-cabinet' ? 4000 : 2400;
   for (const part of model.parts) {

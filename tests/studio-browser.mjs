@@ -9,6 +9,7 @@ import {CATALOG_TEMPLATES} from '../studio/panels.js';
 import {contourPath} from '../studio/drawing.js';
 import {generateProject,layoutParts,ENGINE_VERSION,FRAMED_LID_ENGINE_VERSION,LEGACY_ENGINE_VERSION,LEGACY_HINGED_BOX_ENGINE_VERSION,STRAIGHT_SEAM_ENGINE_VERSION,LARGER_GRIP_ENGINE_VERSION} from '../geometry/engine.js';
 import {createProject,serializeProject} from '../studio/projects.js';
+import {LEGACY_GIFT_BAG_ENGINE_VERSION} from '../geometry/engine.js';
 import {makeServer} from '../server.mjs';
 import {withBrowser} from './browser-helper.mjs';
 import {checkSheet} from './export-checks.mjs';
@@ -444,6 +445,55 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
   const catalogIds=await evaluate("Array.from(document.querySelectorAll('#templates [data-template]'), card => card.dataset.template)");
   assert.deepEqual(catalogIds,CATALOG_TEMPLATES.map(template=>template.id));
   assert.ok(!catalogIds.includes('drawer-cabinet'));
+  if(process.argv.includes('--gift-bag')){
+    const readProject=async()=>JSON.parse(await readFile(await download('json'),'utf8'));
+    await click('.main-nav '+action('catalog'));
+    await type('#catalog-search','Подарочная сумка');
+    assert.equal(await evaluate("document.querySelectorAll('#modal [data-template]').length"),1);
+    await click('#modal [data-template="gift-bag"]');
+    await checkText('#project-name','Подарочная сумка');
+    await screenshot(join(screenshots,'gift-bag-clips.png'));
+    const closed=await pixels();
+    await click('#tree [data-hide="front"]');
+    await frame();
+    assert.notDeepEqual(await pixels(),closed);
+    await screenshot(join(screenshots,'gift-bag-clips-interior.png'));
+    await click('#tree [data-hide="front"]');
+    await click(action('camera'));
+    await choose('#view-name','right');
+    await choose('#view-proj','orthographic');
+    await click(action('camera-apply'));
+    await screenshot(join(screenshots,'gift-bag-clips-side.png'));
+    await click(action('camera'));
+    await choose('#view-name','iso');
+    await click(action('camera-apply'));
+    await evaluate(q(action('exploded-flat'))+'.hidden=false');
+    await checkDisassemblyEndpoints('gift-bag');
+    await evaluate(q(action('exploded-flat'))+'.hidden=true');
+    assert.deepEqual((await readProject()).model,generateProject('gift-bag'));
+    await type(widthField,'260');
+    await tabToNextField();
+    await reload();
+    const project=await readProject();
+    assert.deepEqual(project.model,generateProject('gift-bag',{width:260}));
+    const files={png:await download('png')};
+    await checkArchive(await download('zip'),project,files,layoutParts(project.model,project.sheet),null,evaluate);
+    await resize(390,844,true);
+    await checkPageWidth(390);
+    await see('!'+q('#toast')+'.textContent','закрытие уведомления');
+    await screenshot(join(screenshots,'gift-bag-clips-mobile.png'),true);
+    await cdp('Emulation.clearDeviceMetricsOverride');
+    const oldModel=generateProject('gift-bag',{},LEGACY_GIFT_BAG_ENGINE_VERSION);
+    const oldFile=join(downloads,'gift-bag-legacy.hws.json');
+    await writeFile(oldFile,serializeProject({...createProject('gift-bag'),model:oldModel}));
+    await importFile(oldFile);
+    assert.deepEqual((await readProject()).model,oldModel);
+    await click(action('upgrade-gift-bag'));
+    await reload();
+    assert.deepEqual((await readProject()).model,generateProject('gift-bag'));
+    assert.deepEqual(errors,[]);
+    return;
+  }
   if(process.argv.includes('--disassembly-modes')){
     const classic=action('exploded'),flat=action('exploded-flat');
     const output=join('.tmp','disassembly-modes');
@@ -487,6 +537,9 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
     await resize(1440,960,false);
     if(!await evaluate(q('.template-shelf')+'.open')) await click('#templates-toggle');
     await click('#templates [data-template="sliding-lid-box"]');
+    await disassemble(85);
+    await screenshot(join(screenshots,'sliding-box-inserted-rails.png'));
+    await disassemble(0);
     await click(action('camera'));
     await choose('#view-name','front');
     await choose('#view-proj','orthographic');
@@ -724,12 +777,13 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
       'open-box':['192 × 142 × 116 мм','3,16 л'],
       'lidded-box':['172 × 112 × 77 мм','1,48 л'],
       'hinged-box':['172 × 112 × 47,2 мм','0,91 л'],
-      'sliding-lid-box':['172 × 112 × 48,6 мм','0,94 л'],
+      'sliding-lid-box':['172 × 112 × 52,6 мм','1,01 л'],
       'organizer':['74,67 мм','152 мм','74,67 × 152 × 86 мм','2,93 л'],
       'tray':['292 × 192 × 61 мм','3,42 л'],
       'pencil-cup':['77 × 77 × 93 мм','0,55 л'],
       'phone-stand':['—','—'],
       'display-shelf':['—','—'],
+      'gift-bag':['234 × 193,14 мм','86,12 / 37,24 мм','2,79 л'],
     }[t.id];
     assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('#fields > section'))
       .filter(section=>['Внутри корпуса','Ячейки'].includes(section.querySelector('.section-title > span')?.textContent))
@@ -830,7 +884,7 @@ await withBrowser(makeServer(),async({cdp,evaluate,click,choose,type,resize,see,
       }
       await cdp('Emulation.clearDeviceMetricsOverride');
     }
-    const added=['sliding-lid-box','phone-stand','display-shelf'].includes(t.id);
+    const added=['sliding-lid-box','phone-stand','display-shelf','gift-bag'].includes(t.id);
     if(t.id==='lidded-box' || t.id==='pencil-cup' || added){
       await saved();
       const project=JSON.parse(await readFile(await download('json'),'utf8'));

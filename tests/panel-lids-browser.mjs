@@ -31,6 +31,7 @@ await withBrowser(makeServer(),async({cdp,click,choose,type,resize,see,q,evaluat
   const lidButton=action('edit-lid'), toggle=action('toggle-lid');
   const mechanismsOnly=process.argv.includes('--mechanism-screenshots');
   const shot=name=>(mechanismsOnly||process.argv.includes('--screenshots')||
+    (process.argv.includes('--rail-screenshots')&&name.startsWith('inserted-rail-'))||
     (process.argv.includes('--hinge-clearance-screenshots')&&name.startsWith('hinge-clearance-'))||
     (process.argv.includes('--mirrored-hinge-screenshots')&&name.startsWith('hinge-fit-'))||
     (process.argv.includes('--hinge-position-screenshots')&&name.startsWith('hinge-position-'))||
@@ -49,6 +50,50 @@ await withBrowser(makeServer(),async({cdp,click,choose,type,resize,see,q,evaluat
     await apply('#panel-form');
   }
   await count(6);
+  if(process.argv.includes('--rail-screenshots')) {
+    await click(lidButton);
+    await choose('#lid-type','sliding');
+    assert.equal(await evaluate(q('#lid-mount')+'.value'),'body-frame');
+    await apply('#lid-form');
+    await count(10);
+    await has('#tree','Левая нижняя направляющая');
+    await has('#tree','Правая нижняя направляющая');
+    await click(toggle);
+    await has(toggle,'Закрыть');
+    await shot('inserted-rail-open');
+    await click(toggle);
+    const disassemble=async value=>evaluate(`(()=>{
+      const range=document.querySelector('#disassembly');
+      range.value=${JSON.stringify(value)};
+      range.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await disassemble('85');
+    await shot('inserted-rail-exploded');
+    await disassemble('0');
+    await click(action('save'));
+    await has('#saved','Сохранено локально');
+    await reload();
+    await count(10);
+    await click('[data-mode="drawing"]');
+    await see('document.querySelectorAll("#drawing g[data-part]").length===10');
+    for(const format of ['svg','dxf']){
+      await click(action('export'));
+      await choose('#export-format',format);
+      await choose('#export-scope','part-panel-4');
+      await click(action('download'));
+      const file=await until(async()=>(await readdir(downloads)).find(name=>name.endsWith('panel-4.'+format)),format);
+      const data=await readFile(join(downloads,file),'utf8');
+      assert.equal(format==='svg'?readSvg(data).length:readDxf(data).polygons.length,4);
+    }
+    await click('[data-mode="model"]');
+    await resize(390,844,true);
+    await disassemble('85');
+    await see('!'+q('#toast')+'.textContent','скрытие уведомления об экспорте');
+    await shot('inserted-rail-mobile');
+    assert.deepEqual(errors,[]);
+    console.log('Проверены вставные направляющие, открывание, разнесение, сохранение, чертёж и SVG/DXF боковины.');
+    return;
+  }
   await click(lidButton);
   assert.equal(await evaluate(q('#lid-mount')+'.value'),'body-pivots');
   await choose('#lid-mount','external');
@@ -115,13 +160,15 @@ await withBrowser(makeServer(),async({cdp,click,choose,type,resize,see,q,evaluat
   assert.deepEqual(await mounts(),['body-frame','external']);
   assert.equal(await evaluate(q('#lid-count')+'.disabled'),true);
   await apply('#lid-form');
-  await count(8);
+  await count(10);
   await has('#tree','Цельная рамка крышки');
+  await has('#tree','Левая нижняя направляющая');
+  await has('#tree','Правая нижняя направляющая');
   await click(toggle);
   await click(action('save'));
   await has('#saved','Сохранено локально');
   await reload();
-  await count(8);
+  await count(10);
   await click(action('export'));
   await choose('#export-format','dxf');
   await choose('#export-scope','part-case-lid-frame');
@@ -196,7 +243,7 @@ await withBrowser(makeServer(),async({cdp,click,choose,type,resize,see,q,evaluat
   await choose('#lid-type','sliding');
   assert.equal(await evaluate(q('#lid-mount')+'.value'),'body-frame');
   await apply('#lid-form');
-  await count(8);
+  await count(10);
   assert.equal(await evaluate(q('#tree')+'.textContent.includes("ключ рамки")'),false);
   await click(toggle);
   await shot('body-template-open');
@@ -209,14 +256,14 @@ await withBrowser(makeServer(),async({cdp,click,choose,type,resize,see,q,evaluat
   await click(action('save'));
   await has('#saved','Сохранено локально');
   await reload();
-  await count(8);
+  await count(10);
   await click(action('export'));
   await choose('#export-format','dxf');
   await choose('#export-scope','part-panel-4');
   await click(action('download'));
   const wallFile=await until(async()=>(await readdir(downloads)).find(name=>name.endsWith('panel-4.dxf')),'стенка DXF');
   const wall=readDxf(await readFile(join(downloads,wallFile),'utf8'));
-  assert.equal(wall.polygons.length,1);
+  assert.equal(wall.polygons.length,4);
   assert.ok(wall.polygons.every(p=>p.closed && p.layer==='CUT'));
   await resize(390,844,true);
   await click(lidButton);

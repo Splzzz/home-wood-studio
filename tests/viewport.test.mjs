@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildScene, cameraAxes, classicPartPose, partPose, prepareDisassembly, transformPoint, translationHits, triangulateContours} from '../studio/viewport-mesh.js';
 import {makeRaster} from '../studio/viewport-raster.js';
-import {generateProject, TEMPLATES, partArea} from '../geometry/engine.js';
+import {generateProject, LEGACY_GIFT_BAG_ENGINE_VERSION, TEMPLATES, partArea} from '../geometry/engine.js';
 import {buildPanelModel} from '../geometry/panels.js';
 
 test('Уложенные панели свободной сборки остаются на месте до 100 %',()=>{
@@ -62,6 +62,7 @@ test('Рамка сдвижной крышки выходит перед ств�
 test('Разъёмные шаблоны проверены на всём пути выхода',()=>{
   const models=TEMPLATES.filter(template=>template.id!=='hinged-box').map(template=>generateProject(template.id));
   models.push(generateProject('organizer',{dividers:12}));
+  models.push(generateProject('gift-bag',{},LEGACY_GIFT_BAG_ENGINE_VERSION));
   for (const model of models) {
     const scene=buildScene(model);
     partPose(scene,scene.parts[0],.5);
@@ -75,9 +76,14 @@ test('Разъёмные шаблоны проверены на всём пут�
       }
       continue;
     }
-    assert.equal(fallback,0,model.templateId);
+    const captured=model.templateId==='gift-bag' && model.engineVersion!==LEGACY_GIFT_BAG_ENGINE_VERSION;
+    assert.equal(fallback,captured?1:0,model.templateId);
     const order=[...routes.keys()];
     for (const [index,part] of order.entries()) {
+      if (captured && part.id==='front') {
+        assert.equal(routes.get(part).fade,true);
+        continue;
+      }
       for (const obstacle of order.slice(index+1)) {
         assert.equal(translationHits(part,obstacle,routes.get(part).delta),false,
           [model.templateId,part.id,obstacle.id].join(' / '));

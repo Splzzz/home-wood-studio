@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ADJUSTABLE_HINGES_VERSION,BODY_LID_VERSION,buildPanelModel,CLEARANCE_HINGES_VERSION,EDGE_PANEL_VERSION,jointContacts,LEGACY_PANEL_VERSION,LID_MECHANISMS_VERSION,LID_PANEL_VERSION,MIRRORED_HINGES_VERSION,openPanelLid,PANEL_VERSION,SLOTTED_BODY_LID_VERSION,throughContacts} from '../geometry/panels.js';
+import {ADJUSTABLE_HINGES_VERSION,BODY_LID_VERSION,buildPanelModel,CLEARANCE_HINGES_VERSION,EDGE_PANEL_VERSION,INSERTED_RAIL_PANEL_VERSION,jointContacts,LEGACY_PANEL_VERSION,LID_MECHANISMS_VERSION,LID_PANEL_VERSION,MIRRORED_HINGES_VERSION,openPanelLid,PANEL_VERSION,SLOTTED_BODY_LID_VERSION,throughContacts} from '../geometry/panels.js';
 import {generateProject,layoutParts,toWorld,validateGeometry,validateLayout} from '../geometry/engine.js';
 import {createProject,duplicateProject,parseProject,serializeProject} from '../studio/projects.js';
 import {buildScene} from '../studio/viewport-mesh.js';
@@ -142,7 +142,7 @@ test('Крепления без клея вырезаются на стенка�
   assert.ok(slider.parts.some(part=>part.id==='case-key-right'));
   assert.ok(!slider.parts.some(part=>part.id.startsWith('case-rail')));
   const fitted=buildPanelModel(slider.source,SLOTTED_BODY_LID_VERSION);
-  const template=generateProject('sliding-lid-box',{width:128,depth:88,height:fitted.params.height,thickness:4});
+  const template=generateProject('sliding-lid-box',{width:128,depth:88,height:fitted.params.height,thickness:4},'1.4.0');
   const part=(model,id)=>model.parts.find(item=>item.id===id);
   assert.deepEqual(fitted.parts.map(p=>p.id),[...panels.map(p=>p.id),'case-lid','case-lid-frame']);
   for(const [id,templateId] of [['case-lid','lid'],['case-lid-frame','lid-frame']]) {
@@ -158,7 +158,20 @@ test('Крепления без клея вырезаются на стенка�
     assert.equal(readDxf(exportPartDXF(fitted,id)).polygons.length,1);
   }
   assert.deepEqual(part(fitted,'front'),part(base,'front'));
-  for(const model of [hinges,slider,fitted,build('hinged','pivots',2),build('sliding','frame',1)]) {
+  const inserted=buildPanelModel(slider.source,INSERTED_RAIL_PANEL_VERSION);
+  const opened=openPanelLid(inserted);
+  const lid=part(inserted,'case-lid');
+  assert.ok(part(opened,lid.id).frame.origin[1]<lid.frame.origin[1]);
+  assert.deepEqual(part(inserted,'front'),part(base,'front'));
+  assert.deepEqual(part(inserted,'divider'),part(base,'divider'));
+  for(const id of ['left','right']){
+    const wall=part(inserted,id), rail=part(inserted,'case-rail-'+id);
+    assert.equal(wall.holes.length,3);
+    assert.equal(readDxf(exportPartDXF(inserted,id)).polygons.length,4);
+    assert.equal(rail.frame.origin[2]+rail.thickness,lid.frame.origin[2]);
+    assert.deepEqual(part(opened,rail.id),rail);
+  }
+  for(const model of [hinges,slider,fitted,inserted,build('hinged','pivots',2),build('sliding','frame',1)]) {
     assert.deepEqual(validateLayout(model,layoutParts(model)),[]);
     assert.deepEqual(parseProject(serializeProject({...createProject('free'),model})).model,model);
   }

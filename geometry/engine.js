@@ -14,9 +14,12 @@ export const LID_EARS_ENGINE_VERSION = '1.11.0';
 export const SINGLE_LID_OVERLAP_ENGINE_VERSION = '1.12.0';
 export const LARGER_GRIP_ENGINE_VERSION = '1.13.0';
 export const HINGED_BOX_ENGINE_VERSION = '1.14.0';
+export const INSERTED_RAIL_ENGINE_VERSION = '1.15.0';
+export const LEGACY_GIFT_BAG_ENGINE_VERSION = '1.16.0';
+export const GIFT_BAG_ENGINE_VERSION = '1.17.0';
 export const HINGED_BOX_ENGINE_VERSIONS = Object.freeze([LEGACY_HINGED_BOX_ENGINE_VERSION,STRAIGHT_SEAM_ENGINE_VERSION,LID_EARS_ENGINE_VERSION,SINGLE_LID_OVERLAP_ENGINE_VERSION,LARGER_GRIP_ENGINE_VERSION,HINGED_BOX_ENGINE_VERSION]);
 export const SHELF_COUNT = Object.freeze({min:2,max:6,default:4});
-export const SUPPORTED_ENGINE_VERSIONS = Object.freeze([LEGACY_ENGINE_VERSION,BOTTOM_JOINT_ENGINE_VERSION,ENGINE_VERSION,FRAMED_LID_ENGINE_VERSION,SLOTTED_LID_ENGINE_VERSION,JOINED_PHONE_ENGINE_VERSION,FOUR_SHELF_ENGINE_VERSION,VARIABLE_SHELF_ENGINE_VERSION,SHELF_SPACING_ENGINE_VERSION,...HINGED_BOX_ENGINE_VERSIONS]);
+export const SUPPORTED_ENGINE_VERSIONS = Object.freeze([LEGACY_ENGINE_VERSION,BOTTOM_JOINT_ENGINE_VERSION,ENGINE_VERSION,FRAMED_LID_ENGINE_VERSION,SLOTTED_LID_ENGINE_VERSION,JOINED_PHONE_ENGINE_VERSION,FOUR_SHELF_ENGINE_VERSION,VARIABLE_SHELF_ENGINE_VERSION,SHELF_SPACING_ENGINE_VERSION,...HINGED_BOX_ENGINE_VERSIONS,INSERTED_RAIL_ENGINE_VERSION,LEGACY_GIFT_BAG_ENGINE_VERSION,GIFT_BAG_ENGINE_VERSION]);
 export const PROJECT_VERSION = 1;
 const EPSILON = 1e-7;
 
@@ -39,6 +42,7 @@ export const TEMPLATES = Object.freeze([
   template('sliding-lid-box', 'Коробка со сдвижной крышкой', 'Цельная рамка удерживает крышку, выемка даёт доступ к её краю.', {width:180, depth:120, height:65}),
   template('phone-stand', 'Подставка для телефона', 'Две опоры оставляют разъём зарядки открытым.', {width:78, depth:92, height:151}),
   template('display-shelf', 'Витрина с наклонными полками', 'От двух до шести наклонных полок с бортиками.', {width:400, depth:100, height:300}),
+  template('gift-bag', 'Подарочная сумка', 'Фанерная сумка с двумя ручками и съёмной передней панелью. Размеры по фото ориентировочные.', {width:250, depth:94, height:265}),
   template('drawer-cabinet', 'Мини-комод с ящиками', 'Два малых ящика сверху и один широкий снизу.', {width:300, depth:250, height:200}),
 ]);
 
@@ -94,6 +98,7 @@ export function validateParams(templateId, input = {}, engineVersion = templateV
     'hinged-box': [12*t, 6*t, Math.max(6*t,15+1.7*t)],
     'sliding-lid-box': [8*t, 8*t, 8*t],
     'phone-stand': [Math.max(40,6*t), Math.tan(25*Math.PI/180)*(p.height-25)+t+17, Math.max(65,8*t)],
+    'gift-bag': [12*t, 8*t, 12*t],
     'display-shelf': [8*t, 8*t+10, p.depth*Math.tan(Math.PI/6)+12*t+25+shelfHeightOffset],
     'drawer-cabinet': [3*t+2*Math.max(26.2,4*t+2), Math.max(26.2+t,5*t+2), 3*t+2*Math.max(16.2,4*t+1.2)],
   }[templateId];
@@ -272,8 +277,8 @@ function framedLidParts(width,depth,height,t) {
   return parts;
 }
 
-export function lidFrame(width,depth,height,t,slots=[],inset=t) {
-  const rim=2.2*t, frontRim=Math.max(2*t,Math.min(18,depth*0.16));
+export function lidFrame(width,depth,height,t,slots=[],inset=t,rim=2.2*t) {
+  const frontRim=Math.max(2*t,Math.min(18,depth*0.16));
   const halfGrip=Math.min(16,width*0.2), gripDepth=Math.min(8,frontRim*0.45);
   const grip=Array.from({length:13},(_,i)=>{
     const angle=Math.PI*i/12;
@@ -317,6 +322,41 @@ function slottedLidParts(width,depth,height,t) {
   }
   parts.push(lidFrame(width,depth,height,t,tabs));
   parts.push(makePart('lid','Сдвижная крышка',width-2*play,stop-play,t,horizontal(play,0,floor)));
+  return parts;
+}
+
+export function insertSlidingRail(wall,tabs,floor,t,right,id) {
+  const [x,y,z]=wall.frame.origin;
+  const side=wall.thickness, ledge=1.5*t;
+  for (const [a,b] of tabs) wall.holes.push(rectangle(a-y,floor-t-z,b-a,t));
+  const start=tabs[0][0]-(tabs[1][0]-tabs[0][0])/4;
+  const end=tabs.at(-1)[1]+(tabs[1][0]-tabs[0][0])/4;
+  const steps=edgeSteps(tabs.map(([a,b])=>[a-start,b-start]),side);
+  const width=side+ledge, run=end-start;
+  const outline=[[right?0:side,0],[right?ledge:width,0],
+    ...(right?steps.map(([u,v])=>[ledge+v,u]):[]),
+    [right?ledge:width,run],[right?0:side,run],
+    ...(!right?steps.map(([u,v])=>[side-v,u]).reverse():[])];
+  return makePart(id,`${right?'Правая':'Левая'} нижняя направляющая`,width,run,t,
+    horizontal(right?x-ledge:x,start,floor-t),outline);
+}
+
+function insertedRailLidParts(width,depth,height,t) {
+  const play=SLIDING_LID_PLAY, top=height-t, floor=top-t-play;
+  const parts=generateProject('open-box',{width,depth,height,thickness:t}).parts;
+  const [,front,rear,left,right]=parts;
+  const tabs=slidingLidTabs(t,depth-2*t);
+  shortenWall(front,floor-0.2);
+  shortenWall(rear,top);
+  for (const wall of [left,right]) {
+    shortenWall(wall,top);
+    const topEdge=wall.outline.findIndex(([,z])=>z===top);
+    wall.outline.splice(topEdge+1,0,...slidingTopTeeth(tabs,top,t).reverse());
+    wall.height=height;
+    parts.push(insertSlidingRail(wall,tabs,floor,t,wall===right,'rail-'+wall.id+'-lower'));
+  }
+  parts.push(lidFrame(width,depth,height,t,tabs));
+  parts.push(makePart('lid','Сдвижная крышка',width-2*t-2*play,depth-t-play,t,horizontal(t+play,0,floor)));
   return parts;
 }
 
@@ -518,6 +558,63 @@ export function openHingedBox(model) {
   return {...model,parts};
 }
 
+function giftBagParts(width,depth,height,t,withClips) {
+  const body = (height-t)*0.74;
+  const taper = Math.min(depth*(withClips?0.52:0.32),body*(withClips?0.37:0.28));
+  const angle = Math.atan2(taper,body);
+  const sin = Math.sin(angle), cos = Math.cos(angle);
+  const frontFrame = {origin:[0,t*cos,t],u:[1,0,0],v:[0,sin,cos],n:[0,-cos,sin]};
+  const backFrame = alongWidth(depth,t);
+  const sideXs = [t,width-2*t];
+  const intervals = [[0.19,0.29],[0.70,0.80]];
+  const frontSpan = body/cos;
+  const clips = [0.27,0.78].map(center=>[center*frontSpan-0.45*t,center*frontSpan+0.45*t]);
+  const panel = (id,name,frame,span,total) => {
+    const rise = total-span;
+    const left = width*0.17, right = width-left;
+    const radius = Math.min(rise*0.85,width*0.14);
+    const shoulder = total-radius;
+    const corner = (x,start) => Array.from({length:9},(_,i)=>{
+      const a = start+i*Math.PI/16;
+      return [round(x+radius*Math.cos(a)),round(shoulder+radius*Math.sin(a))];
+    });
+    const outline = [[0,0],[width,0],[width,span],[right,span],
+      ...corner(right-radius,0),...corner(left+radius,Math.PI/2),[left,span],[0,span]];
+    const grip = capsule(width/2,span+rise*0.40,width*(withClips?0.53:0.49),Math.min(rise*0.50,width*0.20))
+      .map(point=>point.map(round));
+    const slots = sideXs.flatMap(x=>withClips && id==='front'
+      ? clips.map(([a,b])=>rectangle(x-0.04*t,a-0.25*t,1.08*t,b-a+0.29*t))
+      : intervals.map(([a,b])=>rectangle(x,a*span,t,(b-a)*span)));
+    return makePart(id,name,width,round(total),t,frame,outline,[grip,...slots]);
+  };
+  const floorIntervals = (withClips?[[0.20,0.29],[0.45,0.55],[0.71,0.80]]:[[0.34,0.67]])
+    .map(([a,b])=>[depth*a,depth*b]);
+  const bottom = makePart('bottom','Дно',width,depth,t,horizontal(0,0,0),undefined,
+    sideXs.flatMap(x=>floorIntervals.map(([a,b])=>rectangle(x,a,t,b-a))));
+  const frontEdge = (f,offset=0) => [t*cos+f*taper-offset*cos,f*body+offset*sin];
+  const frontClips = clips.slice().reverse().flatMap(([a,b])=>{
+    // Slits above and below the tongue let its free end move down along the panel.
+    const gap = 0.30*t;
+    const beam = Math.min(5*t,(depth-t-frontEdge(b/frontSpan)[0])*0.55,(a-gap)*cos/sin*0.8);
+    return [[b+gap,0],[b+gap,-beam],[b,-beam],[b,1.07*t],
+      [b+0.22*t,1.07*t],[b,1.55*t],[a+0.13*t,1.55*t],[a,-0.02*t],
+      [a,-beam],[a-gap,-beam],[a-gap,0]].map(([v,n])=>frontEdge(v/frontSpan,n));
+  });
+  const side = [[t*cos,0],...floorIntervals.flatMap(([a,b])=>[[a,0],[a,-t],[b,-t],[b,0]]),[depth-t,0],
+    ...intervals.flatMap(([a,b])=>[[depth-t,a*body],[depth,a*body],[depth,b*body],[depth-t,b*body]]),
+    [depth-t,body],frontEdge(1),
+    ...(withClips?frontClips:intervals.slice().reverse().flatMap(([a,b])=>[frontEdge(b),frontEdge(b,t),frontEdge(a,t),frontEdge(a)])),
+  ];
+  const sideMin = Math.min(...side.map(([y])=>y));
+  return [
+    bottom,
+    panel('back','Задняя панель с ручкой',backFrame,body,height-t),
+    panel('front','Съёмная панель с ручкой',frontFrame,frontSpan,(height-t-t*sin)/cos),
+    ...sideXs.map((x,i)=>makePart(i===0?'left':'right',i===0?'Левая боковина':'Правая боковина',
+      depth-sideMin,body+t,t,alongDepth(x,sideMin,0),side.map(([y,z])=>[y-sideMin,z+t]))),
+  ];
+}
+
 const addedTemplates={
   'sliding-lid-box':slidingLidParts,
   'phone-stand':phoneStandParts,
@@ -526,7 +623,7 @@ const addedTemplates={
 };
 
 /** @returns {{templateId:string,engineVersion:string,units:string,params:object,parts:Part[]}} */
-const templateVersions={'sliding-lid-box':SLOTTED_LID_ENGINE_VERSION,'phone-stand':JOINED_PHONE_ENGINE_VERSION,'display-shelf':SHELF_SPACING_ENGINE_VERSION,'hinged-box':HINGED_BOX_ENGINE_VERSION};
+const templateVersions={'sliding-lid-box':INSERTED_RAIL_ENGINE_VERSION,'phone-stand':JOINED_PHONE_ENGINE_VERSION,'display-shelf':SHELF_SPACING_ENGINE_VERSION,'hinged-box':HINGED_BOX_ENGINE_VERSION,'gift-bag':GIFT_BAG_ENGINE_VERSION};
 export function generateProject(templateId = 'organizer', input = {}, engineVersion = templateVersions[templateId] ?? ENGINE_VERSION) {
   if (!SUPPORTED_ENGINE_VERSIONS.includes(engineVersion)) {
     fail([issue('engineVersion','Версия геометрического ядра проекта не поддерживается.')]);
@@ -536,6 +633,13 @@ export function generateProject(templateId = 'organizer', input = {}, engineVers
   const definition = TEMPLATES.find(item => item.id === templateId);
   const {width,depth,height,thickness:t,dividers} = {...definition.defaults, ...input};
   const params = {width,depth,height,thickness:t,dividers:templateId === 'organizer' ? dividers : 0};
+  const bagVersion=[LEGACY_GIFT_BAG_ENGINE_VERSION,GIFT_BAG_ENGINE_VERSION].includes(engineVersion);
+  if (templateId==='gift-bag' || bagVersion) {
+    if (templateId!=='gift-bag' || !bagVersion) {
+      fail([issue('engineVersion','Версия ядра несовместима с подарочной сумкой.')]);
+    }
+    return {engineVersion,projectVersion:PROJECT_VERSION,units:'mm',templateId,params,parts:giftBagParts(width,depth,height,t,engineVersion===GIFT_BAG_ENGINE_VERSION)};
+  }
   const hingedVersion=HINGED_BOX_ENGINE_VERSIONS.includes(engineVersion);
   if (templateId==='hinged-box' || hingedVersion) {
     if (templateId!=='hinged-box' || !hingedVersion) {
@@ -555,9 +659,11 @@ export function generateProject(templateId = 'organizer', input = {}, engineVers
     if (templateId!=='phone-stand') fail([issue('engineVersion','Эта версия ядра предназначена для подставки с шипами.')]);
     return {engineVersion,projectVersion:PROJECT_VERSION,units:'mm',templateId,params,parts:joinedPhoneStandParts(width,depth,height,t)};
   }
-  if (engineVersion===FRAMED_LID_ENGINE_VERSION || engineVersion===SLOTTED_LID_ENGINE_VERSION) {
+  if ([FRAMED_LID_ENGINE_VERSION,SLOTTED_LID_ENGINE_VERSION,INSERTED_RAIL_ENGINE_VERSION].includes(engineVersion)) {
     if (templateId!=='sliding-lid-box') fail([issue('engineVersion','Эта версия ядра предназначена для коробки с рамкой.')]);
-    const parts=engineVersion===SLOTTED_LID_ENGINE_VERSION ? slottedLidParts(width,depth,height,t) : framedLidParts(width,depth,height,t);
+    const build=engineVersion===INSERTED_RAIL_ENGINE_VERSION ? insertedRailLidParts :
+      engineVersion===SLOTTED_LID_ENGINE_VERSION ? slottedLidParts : framedLidParts;
+    const parts=build(width,depth,height,t);
     return {engineVersion,projectVersion:PROJECT_VERSION,units:'mm',templateId,params,parts};
   }
   if (Object.hasOwn(addedTemplates,templateId)) {

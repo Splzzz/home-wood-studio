@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {checkSheet,readDxf,readSvg} from './export-checks.mjs';
 import assert from 'node:assert/strict';
-import {BOTTOM_JOINT_ENGINE_VERSION, LEGACY_ENGINE_VERSION, LID_EARS_ENGINE_VERSION, TEMPLATES, generateProject, openHingedBox, organizerCellSize, organizerOuterSize, validateParams, validateGeometry, layoutParts, validateLayout, toWorld, partArea} from '../geometry/engine.js';
+import {BOTTOM_JOINT_ENGINE_VERSION, LEGACY_ENGINE_VERSION, LID_EARS_ENGINE_VERSION, SLOTTED_LID_ENGINE_VERSION, TEMPLATES, generateProject, openHingedBox, organizerCellSize, organizerOuterSize, validateParams, validateGeometry, layoutParts, validateLayout, toWorld, partArea} from '../geometry/engine.js';
 import {exportSVG, exportDXF, exportCSV, exportPartSVG, exportPartDXF, exportOrganizerAssembly, exportAssembly} from '../geometry/export.js';
 import {buildScene} from '../studio/viewport-mesh.js';
 
@@ -33,7 +33,7 @@ test('просветы всех ячеек совпадают с поверхн�
 
 test('the lid slides in the side slots and the wall tabs interlock with the upper frame',()=>{
   for (const input of [{},{width:25,depth:25,height:15,thickness:1},{width:200,depth:200,height:200,thickness:25}]){
-    const model=generateProject('sliding-lid-box',input);
+    const model=generateProject('sliding-lid-box',input,SLOTTED_LID_ENGINE_VERSION);
     assert.deepEqual(validateGeometry(model),[]);
     assert.equal(model.parts.length,7);
     const front=getPart(model,'front'), lid=getPart(model,'lid');
@@ -54,6 +54,41 @@ test('the lid slides in the side slots and the wall tabs interlock with the uppe
     close(frame.width-x-lid.width,0.4);
     assert.ok(Math.min(...frame.holes[0].map(([px])=>px))>x);
     assert.ok(Math.max(...frame.holes[0].map(([px])=>px))<x+lid.width);
+  }
+});
+
+test('Вставные направляющие входят в три сквозных паза и поддерживают крышку под рамкой',()=>{
+  for(const input of [{},{width:180,depth:182,height:65,thickness:3.175},
+    {width:25,depth:25,height:15,thickness:1},{width:200,depth:200,height:200,thickness:25}]){
+    const model=generateProject('sliding-lid-box',input);
+    assert.deepEqual(validateGeometry(model),[]);
+    assert.equal(model.parts.length,9);
+    const lid=getPart(model,'lid'), frame=getPart(model,'lid-frame'), front=getPart(model,'front');
+    const [x,,floor]=lid.frame.origin, top=frame.frame.origin[2], t=lid.thickness;
+    close(x,t+.4);
+    close(top-floor-t,.4);
+    assert.ok(front.height<floor);
+    for(const id of ['left','right']){
+      const wall=getPart(model,id), rail=getPart(model,'rail-'+id+'-lower');
+      const right=id==='right';
+      const [rx,ry,rz]=rail.frame.origin;
+      const wallX=wall.frame.origin[0]+t/2;
+      const lidEdge=right?x+lid.width:x;
+      close(rz+t,floor);
+      assert.equal(wall.holes.length,3);
+      for(const [[a,slotZ],[b]] of wall.holes){
+        close(slotZ,rz);
+        const y=(a+b)/2;
+        assert.ok(pointInside(rail.outline,wallX-rx,y-ry));
+        assert.ok(pointInside(rail.outline,lidEdge-rx,y-ry));
+        assert.ok(pointInside(wall.outline,y,floor+t/2));
+        assert.ok(pointInside(wall.outline,y,top+t/2));
+        assert.equal(pointInside(frame.outline,wallX,y),false);
+        assert.ok(pointInside(frame.outline,lidEdge,y));
+        assert.equal(pointInside(rail.outline,wallX-rx,a-ry-.01),false);
+      }
+      assert.equal(readDxf(exportPartDXF(model,id)).polygons.length,4);
+    }
   }
 });
 
@@ -119,6 +154,27 @@ for (const t of TEMPLATES) {
     assert.equal(count,ringCount(model));
   });
 }
+
+test('gift bag clip tips clear the face and can deflect past the slot edge',()=>{
+  const {parts,params:{thickness:t}}=generateProject('gift-bag');
+  const [bottom,,front,left,right]=parts;
+  assert.equal(bottom.holes.length,6);
+  for (const [index,side] of [left,right].entries()) {
+    const facePoints=side.outline.map(point=>{
+      const delta=toWorld(side.frame,point).map((value,i)=>value-front.frame.origin[i]);
+      return [front.frame.v,front.frame.n].map(axis=>axis.reduce((sum,value,i)=>sum+value*delta[i],0));
+    });
+    const slots=front.holes.slice(1+index*2,3+index*2);
+    for (const [[,low],,,[,high]] of slots) {
+      const tips=facePoints.filter(([v,n])=>n>t && v>low && v<high+t);
+      const peak=Math.max(...tips.map(([v])=>v));
+      assert.ok(peak>high);
+      assert.ok(tips.some(([,n])=>n>1.5*t));
+      assert.ok(peak-0.22*t<high);
+      assert.ok(Math.min(...tips.map(([v])=>v))-0.22*t>low);
+    }
+  }
+});
 
 test('hinged box tabs rotate in matching wall holes and keep the same cut contours',()=>{
   const t=3.175;
@@ -192,7 +248,7 @@ test('the single lid reaches both closing corners and its grip extends past the 
 });
 
 test('corner joints partition each external corner into complementary finger bands',()=>{
-  for (const t of TEMPLATES.filter(item=>!['phone-stand','display-shelf','drawer-cabinet','hinged-box'].includes(item.id))) {
+  for (const t of TEMPLATES.filter(item=>['organizer','open-box','lidded-box','tray','pencil-cup','sliding-lid-box'].includes(item.id))) {
     const model=generateProject(t.id), wall=getPart(model,'front'), side=getPart(model,'left');
     const levels=[...new Set(wall.outline.map(p=>p[1]))].sort((a,b)=>a-b);
     for (let i=2;i<levels.length;i++) {
