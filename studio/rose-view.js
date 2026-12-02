@@ -125,10 +125,19 @@ function invalidate(){
  if(!pending){requestAnimationFrame(()=>{draw(true);timer=setTimeout(()=>draw(),130)});pending=true}
 }
 function orient(a,b){az=a;el=Math.max(-88,Math.min(88,b));invalidate()}
-step.oninput=()=>{pull.value=0;size.value=100;orient(...(views[step.value]||[35,15]))};
+function updateRange(input){
+ const progress=(input.valueAsNumber-Number(input.min))/(Number(input.max)-Number(input.min));
+ input.style.setProperty('--range-progress',(progress*100)+'%');
+}
+step.oninput=()=>{
+ pull.value=0;size.value=100;
+ for(const input of [step,pull,size])updateRange(input);
+ orient(...(views[step.value]||[35,15]));
+};
 front.onclick=()=>orient(0,0);side.onclick=()=>orient(90,0);
 all.onclick=()=>{step.value=24;step.oninput()};
-pull.oninput=size.oninput=invalidate;
+for(const input of [step,pull,size])updateRange(input);
+for(const input of [pull,size])input.oninput=()=>{updateRange(input);invalidate()};
 cv.onpointerdown=e=>cv.setPointerCapture(e.pointerId);
 cv.onpointermove=e=>{if(cv.hasPointerCapture(e.pointerId))orient(az-e.movementX*.45,el+e.movementY*.45)};
 cv.onkeydown=e=>{let t={ArrowLeft:[10,0],ArrowRight:[-10,0],ArrowUp:[0,10],ArrowDown:[0,-10]}[e.key];if(t){e.preventDefault();orient(az+t[0],el+t[1])}};
